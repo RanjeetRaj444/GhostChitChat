@@ -74,7 +74,20 @@ export const useChat = () => {
     setLoading(true);
     try {
       const res = await api.get(`/messages/${userId}`);
-      setMessages(res.data);
+      setMessages((prev) => {
+        // Conversation changed while this request was in flight — ignore
+        // this now-stale response rather than overwriting the new one.
+        if (selectedUserRef.current?._id !== userId) return prev;
+        // Keep any messages delivered live (e.g. a call-log entry) while
+        // the fetch was in flight that the fetch snapshot doesn't have yet.
+        const fetchedIds = new Set(res.data.map((m) => m._id));
+        const liveOnly = prev.filter(
+          (m) => !fetchedIds.has(m._id) && !m.isSending && !m.failed,
+        );
+        return [...res.data, ...liveOnly].sort(
+          (a, b) => new Date(a.createdAt) - new Date(b.createdAt),
+        );
+      });
       await api.put(`/messages/read/${userId}`);
       markRead(userId);
 
@@ -102,24 +115,34 @@ export const useChat = () => {
     };
 
     const handleCallLogMessage = (message) => {
-      const otherUserId =
-        message.sender._id === currentUser._id
-          ? message.receiver._id
-          : message.sender._id;
+      const isSentByMe = message.sender._id === currentUser._id;
+      const otherUser = isSentByMe ? message.receiver : message.sender;
+      const otherUserId = otherUser._id;
 
       setConversations((prev) => {
         const idx = prev.findIndex((c) => c.user._id === otherUserId);
-        if (idx === -1) return prev;
+        const lastMessage = {
+          content: callPreviewText(message),
+          createdAt: message.createdAt,
+          sender: message.sender._id,
+        };
+
+        if (idx === -1) {
+          const newConv = {
+            _id: otherUserId,
+            user: {
+              _id: otherUserId,
+              username: otherUser.username,
+              avatar: otherUser.avatar,
+            },
+            lastMessage,
+            unreadCount: 0,
+          };
+          return [newConv, ...prev];
+        }
 
         const updated = [...prev];
-        updated[idx] = {
-          ...updated[idx],
-          lastMessage: {
-            content: callPreviewText(message),
-            createdAt: message.createdAt,
-            sender: message.sender._id,
-          },
-        };
+        updated[idx] = { ...updated[idx], lastMessage };
         const [conv] = updated.splice(idx, 1);
         updated.unshift(conv);
         return updated;

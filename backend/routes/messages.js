@@ -4,7 +4,10 @@ import { auth } from "../middleware/auth.js";
 import upload from "../middleware/upload.js";
 import mongoose from "mongoose";
 import { deleteFromCloudinary } from "../utils/cloudinary.js";
-import { getExpiresAtForPrivateChat } from "../utils/expiry.js";
+import {
+  getExpiresAtForPrivateChat,
+  getExpiresAtForGroupChat,
+} from "../utils/expiry.js";
 import { extractMentions } from "../utils/mentions.js";
 
 const router = express.Router();
@@ -158,6 +161,9 @@ router.post("/", auth, async (req, res) => {
     await mongoose.model("ChatUser").findByIdAndUpdate(req.user._id, {
       $addToSet: { contacts: receiverId },
     });
+    await mongoose.model("ChatUser").findByIdAndUpdate(receiverId, {
+      $addToSet: { contacts: req.user._id },
+    });
     await message.populate("sender", "username avatar");
     await message.populate("receiver", "username avatar");
     await message.populate("mentions", "username");
@@ -214,6 +220,9 @@ router.post("/image", auth, upload.single("image"), async (req, res) => {
     // Automatically add to contacts
     await mongoose.model("ChatUser").findByIdAndUpdate(req.user._id, {
       $addToSet: { contacts: receiverId },
+    });
+    await mongoose.model("ChatUser").findByIdAndUpdate(receiverId, {
+      $addToSet: { contacts: req.user._id },
     });
     await message.populate("sender", "username avatar");
     await message.populate("receiver", "username avatar");
@@ -272,6 +281,9 @@ router.post("/video", auth, upload.single("video"), async (req, res) => {
     await mongoose.model("ChatUser").findByIdAndUpdate(req.user._id, {
       $addToSet: { contacts: receiverId },
     });
+    await mongoose.model("ChatUser").findByIdAndUpdate(receiverId, {
+      $addToSet: { contacts: req.user._id },
+    });
     await message.populate("sender", "username avatar");
     await message.populate("receiver", "username avatar");
     if (replyToId) {
@@ -326,6 +338,9 @@ router.post("/audio", auth, upload.single("audio"), async (req, res) => {
 
     await mongoose.model("ChatUser").findByIdAndUpdate(req.user._id, {
       $addToSet: { contacts: receiverId },
+    });
+    await mongoose.model("ChatUser").findByIdAndUpdate(receiverId, {
+      $addToSet: { contacts: req.user._id },
     });
     await message.populate("sender", "username avatar");
     await message.populate("receiver", "username avatar");
@@ -383,6 +398,9 @@ router.post("/file", auth, upload.single("file"), async (req, res) => {
 
     await mongoose.model("ChatUser").findByIdAndUpdate(req.user._id, {
       $addToSet: { contacts: receiverId },
+    });
+    await mongoose.model("ChatUser").findByIdAndUpdate(receiverId, {
+      $addToSet: { contacts: req.user._id },
     });
     await message.populate("sender", "username avatar");
     await message.populate("receiver", "username avatar");
@@ -453,15 +471,14 @@ router.get("/:userId", auth, async (req, res) => {
       skip,
     );
 
-    // Only mark incoming messages as read if the current user (the reader)
-    // has read receipts enabled; otherwise the sender should never learn
-    // these were read.
-    if (req.user.readReceiptsEnabled !== false) {
-      await Message.updateMany(
-        { sender: userId, receiver: currentUserId, isRead: false },
-        { isRead: true, readAt: Date.now() },
-      );
-    }
+    // Always mark incoming messages as read in the DB (this is the reader's
+    // own unread-count source of truth). Whether the SENDER gets to see
+    // that it was read is handled separately below and over the socket —
+    // disabling read receipts must never leave your own unread badge stuck.
+    await Message.updateMany(
+      { sender: userId, receiver: currentUserId, isRead: false },
+      { isRead: true, readAt: Date.now() },
+    );
 
     // Mask the read status of messages WE sent if the other participant
     // has disabled read receipts, so our UI never shows "Read" for them.
@@ -747,6 +764,7 @@ router.post("/:messageId/forward", auth, async (req, res) => {
 
     if (targetGroupId) {
       const GroupMessage = (await import("../models/GroupMessage.js")).default;
+      const expiresAt = await getExpiresAtForGroupChat(targetGroupId);
       forwardedMessage = new GroupMessage({
         group: targetGroupId,
         sender: req.user._id,
@@ -759,10 +777,23 @@ router.post("/:messageId/forward", auth, async (req, res) => {
         fileName: originalMessage.fileName,
         isForwarded: true,
         readBy: [{ user: req.user._id, readAt: new Date() }],
+        expiresAt,
       });
       await forwardedMessage.save();
       await forwardedMessage.populate("sender", "username avatar");
     } else if (targetUserId) {
+      const targetUser = await mongoose.model("ChatUser").findById(targetUserId);
+      if (!targetUser) {
+        return res.status(404).json({ message: "User not found" });
+      }
+      if (targetUser.blockedUsers.includes(req.user._id)) {
+        return res.status(403).json({ message: "You are blocked by this user" });
+      }
+      if (req.user.blockedUsers.includes(targetUserId)) {
+        return res.status(403).json({ message: "You have blocked this user" });
+      }
+
+      const expiresAt = await getExpiresAtForPrivateChat(req.user._id, targetUserId);
       forwardedMessage = new Message({
         sender: req.user._id,
         receiver: targetUserId,
@@ -774,6 +805,7 @@ router.post("/:messageId/forward", auth, async (req, res) => {
         fileUrl: originalMessage.fileUrl,
         fileName: originalMessage.fileName,
         isForwarded: true,
+        expiresAt,
       });
       await forwardedMessage.save();
       await forwardedMessage.populate("sender", "username avatar");

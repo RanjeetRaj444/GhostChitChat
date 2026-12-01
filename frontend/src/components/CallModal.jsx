@@ -126,7 +126,7 @@ function CallModal() {
               ? "bottom-28 right-4 w-28 h-40 sm:w-36 sm:h-48"
               : "bottom-40 left-1/2 -translate-x-1/2 w-36 h-48"
           } rounded-2xl object-cover border-2 border-white/20 shadow-2xl z-20 transition-all duration-300 ${
-            isVideoCall && !isCameraOff ? "block" : "hidden"
+            isVideoCall && !isCameraOff && localStream ? "block" : "hidden"
           }`}
         />
 

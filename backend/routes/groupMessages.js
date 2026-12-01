@@ -4,7 +4,10 @@ import Group from "../models/Group.js";
 import { auth } from "../middleware/auth.js";
 import upload from "../middleware/upload.js";
 import { deleteFromCloudinary } from "../utils/cloudinary.js";
-import { getExpiresAtForGroupChat } from "../utils/expiry.js";
+import {
+  getExpiresAtForGroupChat,
+  getExpiresAtForPrivateChat,
+} from "../utils/expiry.js";
 import { extractMentions } from "../utils/mentions.js";
 import User from "../models/User.js";
 
@@ -724,6 +727,7 @@ router.post("/:messageId/forward", auth, async (req, res) => {
     let forwardedMessage;
 
     if (targetGroupId) {
+      const expiresAt = await getExpiresAtForGroupChat(targetGroupId);
       forwardedMessage = new GroupMessage({
         group: targetGroupId,
         sender: req.user._id,
@@ -736,10 +740,23 @@ router.post("/:messageId/forward", auth, async (req, res) => {
         fileName: originalMessage.fileName,
         isForwarded: true,
         readBy: [{ user: req.user._id, readAt: new Date() }],
+        expiresAt,
       });
     } else if (targetUserId) {
+      const targetUser = await User.findById(targetUserId);
+      if (!targetUser) {
+        return res.status(404).json({ message: "User not found" });
+      }
+      if (targetUser.blockedUsers.includes(req.user._id)) {
+        return res.status(403).json({ message: "You are blocked by this user" });
+      }
+      if (req.user.blockedUsers.includes(targetUserId)) {
+        return res.status(403).json({ message: "You have blocked this user" });
+      }
+
       // Forward from group to private chat
       const Message = (await import("../models/Message.js")).default;
+      const expiresAt = await getExpiresAtForPrivateChat(req.user._id, targetUserId);
       forwardedMessage = new Message({
         sender: req.user._id,
         receiver: targetUserId,
@@ -751,6 +768,7 @@ router.post("/:messageId/forward", auth, async (req, res) => {
         fileUrl: originalMessage.fileUrl,
         fileName: originalMessage.fileName,
         isForwarded: true,
+        expiresAt,
       });
     }
 

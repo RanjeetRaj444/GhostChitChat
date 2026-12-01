@@ -101,7 +101,7 @@ export function CallProvider({ children }) {
 
   const startCall = useCallback(
     (targetUser, type) => {
-      if (!socket || callState !== "idle") return;
+      if (!socket || callState !== "idle" || callIdRef.current) return;
 
       const callId = `${currentUser._id}-${Date.now()}`;
       callIdRef.current = callId;
@@ -125,24 +125,32 @@ export function CallProvider({ children }) {
   );
 
   const acceptCall = useCallback(async () => {
+    if (pcRef.current) return; // already accepting/accepted, or call already ended
+
+    const targetUserId = peerIdRef.current;
+    const callId = callIdRef.current;
+
     try {
       const pc = createPeerConnection();
       pcRef.current = pc;
       const stream = await getLocalMedia(callType);
+
+      // The call may have been ended while getUserMedia was pending.
+      if (pcRef.current !== pc) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
       stream.getTracks().forEach((track) => pc.addTrack(track, stream));
 
-      socket.emit("call_answer", {
-        targetUserId: peerIdRef.current,
-        callId: callIdRef.current,
-      });
+      socket.emit("call_answer", { targetUserId, callId });
       setCallState("active");
     } catch (error) {
       console.error("Failed to accept call:", error);
       toast.error("Could not access camera/microphone");
-      socket.emit("call_reject", {
-        targetUserId: peerIdRef.current,
-        callId: callIdRef.current,
-      });
+      if (targetUserId) {
+        socket.emit("call_reject", { targetUserId, callId });
+      }
       cleanup();
     }
   }, [callType, createPeerConnection, getLocalMedia, socket, cleanup]);
@@ -207,6 +215,7 @@ export function CallProvider({ children }) {
     };
 
     const handleAnswer = async () => {
+      if (pcRef.current) return; // already handled (duplicate event)
       // Callee accepted (UI-level) — caller now creates the offer.
       try {
         const pc = createPeerConnection();
@@ -231,7 +240,7 @@ export function CallProvider({ children }) {
 
     const handleOffer = async (data) => {
       const pc = pcRef.current;
-      if (!pc) return;
+      if (!pc || data.callId !== callIdRef.current) return;
       await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
       for (const candidate of pendingCandidatesRef.current) {
         await pc.addIceCandidate(new RTCIceCandidate(candidate));
@@ -249,7 +258,7 @@ export function CallProvider({ children }) {
 
     const handleAnswerSdp = async (data) => {
       const pc = pcRef.current;
-      if (!pc) return;
+      if (!pc || data.callId !== callIdRef.current) return;
       await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
       for (const candidate of pendingCandidatesRef.current) {
         await pc.addIceCandidate(new RTCIceCandidate(candidate));
@@ -258,6 +267,7 @@ export function CallProvider({ children }) {
     };
 
     const handleIceCandidate = async (data) => {
+      if (data.callId !== callIdRef.current) return;
       const pc = pcRef.current;
       if (!pc || !pc.remoteDescription) {
         pendingCandidatesRef.current.push(data.candidate);

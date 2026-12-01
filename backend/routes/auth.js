@@ -235,11 +235,16 @@ router.delete("/account", auth, async (req, res) => {
         continue;
       }
 
-      if (group.createdBy.toString() === userId.toString()) {
-        // Transfer ownership to a remaining admin, or promote the first
-        // remaining member to admin and owner.
+      const wasCreator = group.createdBy.toString() === userId.toString();
+
+      // Ensure the group never ends up with zero admins, whether or not
+      // the deleted user was the creator (e.g. a sole remaining admin who
+      // was promoted but isn't the original creator).
+      if (wasCreator || group.admins.length === 0) {
         const newOwnerId = group.admins[0] || group.members[0];
-        group.createdBy = newOwnerId;
+        if (wasCreator) {
+          group.createdBy = newOwnerId;
+        }
         if (!group.admins.some((a) => a.toString() === newOwnerId.toString())) {
           group.admins.push(newOwnerId);
         }

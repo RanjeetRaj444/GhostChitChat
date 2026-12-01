@@ -237,6 +237,7 @@ function ChatInput({
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    setMentionQuery(null);
 
     // Handle edit mode
     if (editingMessage && message.trim()) {

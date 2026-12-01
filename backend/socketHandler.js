@@ -10,6 +10,8 @@ const activeCalls = new Map();
 // Maps callId => { callerId, calleeId, callType, status, invitedAt, answeredAt }
 const callRecords = new Map();
 
+const RING_TIMEOUT_MS = 45 * 1000;
+
 import jwt from "jsonwebtoken";
 import Message from "./models/Message.js";
 import User from "./models/User.js";
@@ -21,6 +23,7 @@ const logCallMessage = async (io, callId, callStatus) => {
   const record = callRecords.get(callId);
   callRecords.delete(callId);
   if (!record) return;
+  clearTimeout(record.timeoutHandle);
 
   const duration =
     callStatus === "completed" && record.answeredAt
@@ -384,6 +387,25 @@ export const socketHandler = (io) => {
 
       activeCalls.set(callerId, { peerId: targetUserId, callId });
       activeCalls.set(targetUserId, { peerId: callerId, callId });
+
+      const timeoutHandle = setTimeout(() => {
+        const record = callRecords.get(callId);
+        if (!record || record.status !== "ringing") return; // already handled
+
+        activeCalls.delete(callerId);
+        activeCalls.delete(targetUserId);
+        logCallMessage(io, callId, "missed");
+
+        [callerId, targetUserId].forEach((uid) => {
+          const sockets = connectedUsers.get(uid);
+          if (sockets) {
+            sockets.forEach((sockId) =>
+              io.to(sockId).emit("call_end", { callId }),
+            );
+          }
+        });
+      }, RING_TIMEOUT_MS);
+
       callRecords.set(callId, {
         callerId,
         calleeId: targetUserId,
@@ -391,6 +413,7 @@ export const socketHandler = (io) => {
         status: "ringing",
         invitedAt: Date.now(),
         answeredAt: null,
+        timeoutHandle,
       });
 
       targetSockets.forEach((sockId) =>
@@ -409,6 +432,7 @@ export const socketHandler = (io) => {
       if (record) {
         record.status = "active";
         record.answeredAt = Date.now();
+        clearTimeout(record.timeoutHandle);
       }
       const targetSockets = connectedUsers.get(targetUserId);
       if (targetSockets) {
