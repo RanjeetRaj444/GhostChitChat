@@ -12,6 +12,7 @@ import messageRoutes from "./routes/messages.js";
 import groupRoutes from "./routes/groups.js";
 import groupMessageRoutes from "./routes/groupMessages.js";
 import chatSettingsRoutes from "./routes/chatSettings.js";
+import linkPreviewRoutes from "./routes/linkPreview.js";
 import { socketHandler } from "./socketHandler.js";
 import { notFound, errorHandler } from "./middleware/errorMiddleware.js";
 
@@ -69,6 +70,7 @@ app.use("/api/messages", messageRoutes);
 app.use("/api/groups", groupRoutes);
 app.use("/api/group-messages", groupMessageRoutes);
 app.use("/api/chat-settings", chatSettingsRoutes);
+app.use("/api/link-preview", linkPreviewRoutes);
 
 app.use(notFound);
 app.use(errorHandler);

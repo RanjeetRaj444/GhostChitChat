@@ -12,11 +12,19 @@ import {
   FaThumbtack,
   FaCheck,
   FaShare,
+  FaPhoneAlt,
 } from "react-icons/fa";
 import MessageActions from "./MessageActions";
 import ReplyPreview from "./ReplyPreview";
 import ReactionDetails from "./ReactionDetails";
+import LinkPreviewCard from "./LinkPreviewCard";
+import { useCall } from "../contexts/CallContext";
 import toast from "react-hot-toast";
+
+const extractFirstUrl = (text) => {
+  const match = text?.match(/https?:\/\/[^\s]+/);
+  return match ? match[0] : null;
+};
 
 function ChatWindow({
   messages,
@@ -40,6 +48,7 @@ function ChatWindow({
   searchQuery = "",
   scrollTrigger = 0,
 }) {
+  const { startCall } = useCall();
   const endRef = useRef(null);
   const containerRef = useRef(null);
   const messageRefs = useRef({});
@@ -403,6 +412,44 @@ function ChatWindow({
                   const isFileMessage = message.messageType === "file";
                   const isDeleted = message.deletedForEveryone;
                   const reactions = groupReactions(message.reactions);
+
+                  if (message.messageType === "call") {
+                    const mins = Math.floor(message.callDuration / 60);
+                    const secs = message.callDuration % 60;
+                    const CallIcon =
+                      message.callType === "video" ? FaVideo : FaPhoneAlt;
+                    const label =
+                      message.callStatus === "missed"
+                        ? "Missed call"
+                        : message.callStatus === "declined"
+                          ? "Call declined"
+                          : `${message.callType === "video" ? "Video" : "Voice"} call${
+                              message.callDuration > 0
+                                ? ` · ${mins}:${secs.toString().padStart(2, "0")}`
+                                : ""
+                            }`;
+                    return (
+                      <div
+                        key={message._id || idx}
+                        className="flex justify-center my-3"
+                      >
+                        <button
+                          onClick={() =>
+                            selectedUser &&
+                            startCall?.(selectedUser, message.callType)
+                          }
+                          className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold transition-colors ${
+                            message.callStatus === "completed"
+                              ? "bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-700"
+                              : "bg-error-50 dark:bg-error-900/20 text-error-600 dark:text-error-400 hover:bg-error-100 dark:hover:bg-error-900/30"
+                          }`}
+                        >
+                          <CallIcon className="w-3 h-3" />
+                          {label}
+                        </button>
+                      </div>
+                    );
+                  }
 
                   return (
                     <motion.div
@@ -903,6 +950,13 @@ function ChatWindow({
                                     </span>
                                   </motion.div>
                                 )}
+                                {!isDeleted &&
+                                  message.messageType === "text" &&
+                                  extractFirstUrl(message.content) && (
+                                    <LinkPreviewCard
+                                      url={extractFirstUrl(message.content)}
+                                    />
+                                  )}
                               </div>
 
                               {!isSentByCurrentUser &&

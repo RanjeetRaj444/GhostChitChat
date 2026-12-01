@@ -21,6 +21,7 @@ import {
   FaEnvelope,
   FaEnvelopeOpen,
   FaTimes,
+  FaStar,
 } from "react-icons/fa";
 
 function Sidebar({
@@ -30,6 +31,7 @@ function Sidebar({
   onSelectUser,
   onLogout,
   onOpenProfile,
+  onOpenStarredMessages,
   currentUser,
   isUserOnline,
   isUserTyping,
@@ -109,6 +111,28 @@ function Sidebar({
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [activeDropdown]);
+
+  const getMessagePreviewText = (msg) => {
+    if (!msg) return "";
+    switch (msg.messageType) {
+      case "image":
+        return "📷 Image";
+      case "video":
+        return "🎥 Video";
+      case "audio":
+        return "🎵 Audio";
+      case "file":
+        return "📄 Document";
+      case "call": {
+        const icon = msg.callType === "video" ? "📹" : "📞";
+        if (msg.callStatus === "missed") return `${icon} Missed call`;
+        if (msg.callStatus === "declined") return `${icon} Call declined`;
+        return `${icon} ${msg.callType === "video" ? "Video" : "Voice"} call`;
+      }
+      default:
+        return msg.content;
+    }
+  };
 
   // Filter conversations by search query, archive state, then pinned-first
   const filteredConversations = conversations
@@ -202,6 +226,14 @@ function Sidebar({
             ) : (
               <FaMoon className="w-4 h-4" />
             )}
+          </button>
+
+          <button
+            onClick={onOpenStarredMessages}
+            className="p-2 rounded-xl text-neutral-500 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-700/50 transition-colors"
+            aria-label="Starred messages"
+          >
+            <FaStar className="w-4 h-4" />
           </button>
 
           <button
@@ -409,7 +441,9 @@ function Sidebar({
                                           You:
                                         </span>
                                       ) : null}
-                                      {conversation.lastMessage.content}
+                                      {getMessagePreviewText(
+                                        conversation.lastMessage,
+                                      )}
                                     </>
                                   ) : (
                                     <span className="italic opacity-60">
@@ -792,7 +826,7 @@ function Sidebar({
                                           : group.lastMessage.sender?.username}
                                         :
                                       </span>{" "}
-                                      {group.lastMessage.content}
+                                      {getMessagePreviewText(group.lastMessage)}
                                     </>
                                   ) : (
                                     <span className="text-neutral-400 italic">

@@ -94,6 +94,44 @@ export const useChat = () => {
   useEffect(() => {
     if (!socket) return;
 
+    const callPreviewText = (msg) => {
+      const icon = msg.callType === "video" ? "📹" : "📞";
+      if (msg.callStatus === "missed") return `${icon} Missed call`;
+      if (msg.callStatus === "declined") return `${icon} Call declined`;
+      return `${icon} ${msg.callType === "video" ? "Video" : "Voice"} call`;
+    };
+
+    const handleCallLogMessage = (message) => {
+      const otherUserId =
+        message.sender._id === currentUser._id
+          ? message.receiver._id
+          : message.sender._id;
+
+      setConversations((prev) => {
+        const idx = prev.findIndex((c) => c.user._id === otherUserId);
+        if (idx === -1) return prev;
+
+        const updated = [...prev];
+        updated[idx] = {
+          ...updated[idx],
+          lastMessage: {
+            content: callPreviewText(message),
+            createdAt: message.createdAt,
+            sender: message.sender._id,
+          },
+        };
+        const [conv] = updated.splice(idx, 1);
+        updated.unshift(conv);
+        return updated;
+      });
+
+      if (selectedUserRef.current?._id === otherUserId) {
+        setMessages((prev) =>
+          prev.some((m) => m._id === message._id) ? prev : [...prev, message],
+        );
+      }
+    };
+
     const handleIncomingMessage = (data) => {
       const otherUserId =
         data.senderId === currentUser._id ? data.receiverId : data.senderId;
@@ -265,6 +303,7 @@ export const useChat = () => {
     };
 
     socket.on("private_message", handleIncomingMessage);
+    socket.on("call_log_message", handleCallLogMessage);
     socket.on("message_delivered", handleDeliveredUpdate);
     socket.on("messages_read_update", handleReadUpdate);
     socket.on("message_reaction_update", handleReactionUpdate);
@@ -273,6 +312,7 @@ export const useChat = () => {
 
     return () => {
       socket.off("private_message", handleIncomingMessage);
+      socket.off("call_log_message", handleCallLogMessage);
       socket.off("message_delivered", handleDeliveredUpdate);
       socket.off("messages_read_update", handleReadUpdate);
       socket.off("message_reaction_update", handleReactionUpdate);
@@ -943,6 +983,27 @@ export const useChat = () => {
     }
   };
 
+  const fetchAllStarredMessages = async () => {
+    try {
+      const [privateRes, groupRes] = await Promise.all([
+        api.get("/messages/starred/all"),
+        api.get("/group-messages/starred/all"),
+      ]);
+      const combined = [
+        ...privateRes.data.map((m) => ({ ...m, _scope: "private" })),
+        ...groupRes.data.map((m) => ({ ...m, _scope: "group" })),
+      ];
+      combined.sort(
+        (a, b) => new Date(b.createdAt) - new Date(a.createdAt),
+      );
+      return combined;
+    } catch (err) {
+      console.error("Fetch all starred messages error:", err);
+      toast.error("Failed to load starred messages");
+      return [];
+    }
+  };
+
   const toggleStar = async (messageId) => {
     try {
       const res = await api.post(`/messages/${messageId}/star`);
@@ -1068,6 +1129,7 @@ export const useChat = () => {
     reportUser,
     getDisappearingDuration,
     setDisappearingDuration,
+    fetchAllStarredMessages,
     sendVideo,
     sendAudio,
     sendFile,

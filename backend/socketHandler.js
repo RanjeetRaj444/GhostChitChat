@@ -7,9 +7,59 @@ const typingUsers = new Map();
 // Maps userId => { peerId, callId } for an active/ringing 1:1 call
 const activeCalls = new Map();
 
+// Maps callId => { callerId, calleeId, callType, status, invitedAt, answeredAt }
+const callRecords = new Map();
+
 import jwt from "jsonwebtoken";
 import Message from "./models/Message.js";
 import User from "./models/User.js";
+
+// Persists a call as a message in the chat history (like WhatsApp/Instagram
+// "Voice call, 2:34" / "Missed voice call" entries) and pushes it live to
+// both participants' open chat windows.
+const logCallMessage = async (io, callId, callStatus) => {
+  const record = callRecords.get(callId);
+  callRecords.delete(callId);
+  if (!record) return;
+
+  const duration =
+    callStatus === "completed" && record.answeredAt
+      ? Math.round((Date.now() - record.answeredAt) / 1000)
+      : 0;
+
+  try {
+    const message = new Message({
+      sender: record.callerId,
+      receiver: record.calleeId,
+      content: "",
+      messageType: "call",
+      callType: record.callType,
+      callStatus,
+      callDuration: duration,
+    });
+    await message.save();
+    await message.populate("sender", "username avatar");
+    await message.populate("receiver", "username avatar");
+
+    await User.findByIdAndUpdate(record.callerId, {
+      $addToSet: { contacts: record.calleeId },
+    });
+    await User.findByIdAndUpdate(record.calleeId, {
+      $addToSet: { contacts: record.callerId },
+    });
+
+    [record.callerId, record.calleeId].forEach((userId) => {
+      const sockets = connectedUsers.get(userId);
+      if (sockets) {
+        sockets.forEach((sockId) =>
+          io.to(sockId).emit("call_log_message", message),
+        );
+      }
+    });
+  } catch (error) {
+    console.error("Failed to log call message:", error);
+  }
+};
 
 export const socketHandler = (io) => {
   io.use((socket, next) => {
@@ -334,6 +384,14 @@ export const socketHandler = (io) => {
 
       activeCalls.set(callerId, { peerId: targetUserId, callId });
       activeCalls.set(targetUserId, { peerId: callerId, callId });
+      callRecords.set(callId, {
+        callerId,
+        calleeId: targetUserId,
+        callType,
+        status: "ringing",
+        invitedAt: Date.now(),
+        answeredAt: null,
+      });
 
       targetSockets.forEach((sockId) =>
         io.to(sockId).emit("call_invite", {
@@ -347,6 +405,11 @@ export const socketHandler = (io) => {
 
     socket.on("call_answer", (data) => {
       const { targetUserId, callId } = data;
+      const record = callRecords.get(callId);
+      if (record) {
+        record.status = "active";
+        record.answeredAt = Date.now();
+      }
       const targetSockets = connectedUsers.get(targetUserId);
       if (targetSockets) {
         targetSockets.forEach((sockId) =>
@@ -359,6 +422,7 @@ export const socketHandler = (io) => {
       const { targetUserId, callId } = data;
       activeCalls.delete(socket.userId);
       activeCalls.delete(targetUserId);
+      logCallMessage(io, callId, "declined");
       const targetSockets = connectedUsers.get(targetUserId);
       if (targetSockets) {
         targetSockets.forEach((sockId) =>
@@ -371,6 +435,8 @@ export const socketHandler = (io) => {
       const { targetUserId, callId } = data;
       activeCalls.delete(socket.userId);
       activeCalls.delete(targetUserId);
+      const record = callRecords.get(callId);
+      logCallMessage(io, callId, record?.status === "active" ? "completed" : "missed");
       const targetSockets = connectedUsers.get(targetUserId);
       if (targetSockets) {
         targetSockets.forEach((sockId) =>
@@ -425,6 +491,12 @@ export const socketHandler = (io) => {
             if (call) {
               activeCalls.delete(userId);
               activeCalls.delete(call.peerId);
+              const record = callRecords.get(call.callId);
+              logCallMessage(
+                io,
+                call.callId,
+                record?.status === "active" ? "completed" : "missed",
+              );
               const peerSockets = connectedUsers.get(call.peerId);
               if (peerSockets) {
                 peerSockets.forEach((sockId) =>

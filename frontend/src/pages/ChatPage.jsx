@@ -9,6 +9,7 @@ import ChatHeader from "../components/ChatHeader";
 import ChatWindow from "../components/ChatWindow";
 import ChatInput from "../components/ChatInput";
 import UserProfileModal from "../components/UserProfileModal";
+import GlobalStarredModal from "../components/GlobalStarredModal";
 import CreateGroupModal from "../components/CreateGroupModal";
 import GroupChatHeader from "../components/GroupChatHeader";
 import GroupInfoModal from "../components/GroupInfoModal";
@@ -24,6 +25,7 @@ import { FaTimes, FaShare, FaTrash } from "react-icons/fa";
 function ChatPage() {
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [profileModalTab, setProfileModalTab] = useState("profile");
+  const [showGlobalStarred, setShowGlobalStarred] = useState(false);
   const [showCreateGroupModal, setShowCreateGroupModal] = useState(false);
   const [showGroupInfoModal, setShowGroupInfoModal] = useState(false);
   const [showContactInfoModal, setShowContactInfoModal] = useState(false);
@@ -86,6 +88,7 @@ function ChatPage() {
     reportUser,
     getDisappearingDuration,
     setDisappearingDuration,
+    fetchAllStarredMessages,
     sendVideo,
     sendAudio,
     sendFile,
@@ -463,6 +466,7 @@ function ChatPage() {
             onRemoveContact={(user) => setContactToDelete(user)}
             onBlock={blockUser}
             onUnblock={unblockUser}
+            onOpenStarredMessages={() => setShowGlobalStarred(true)}
           />
         </motion.div>
 
@@ -796,6 +800,17 @@ function ChatPage() {
               setProfileModalTab("profile");
             }}
             onUpdate={() => setShowProfileModal(false)}
+          />
+        )}
+
+        {showGlobalStarred && (
+          <GlobalStarredModal
+            key="global-starred-modal"
+            currentUserId={currentUser._id}
+            onClose={() => setShowGlobalStarred(false)}
+            onFetch={fetchAllStarredMessages}
+            onJumpToPrivate={handleSelectUser}
+            onJumpToGroup={handleSelectGroup}
           />
         )}
 

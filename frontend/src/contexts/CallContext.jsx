@@ -74,14 +74,15 @@ export function CallProvider({ children }) {
       setRemoteStream(event.streams[0]);
     };
 
+    // Note: RTCPeerConnection.connectionState isn't reliably supported
+    // across all browsers, so the UI doesn't gate on it — callState flips
+    // to "active" as soon as both sides have exchanged SDP (see acceptCall
+    // and the call_answer handler below). This just logs for diagnostics.
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === "connected") {
-        setCallState("active");
-      }
-      if (["failed", "closed", "disconnected"].includes(pc.connectionState)) {
-        // Let explicit call_end/disconnect handlers manage teardown; avoid
-        // double-cleanup races by only acting on 'failed'.
-      }
+      console.log("Call connection state:", pc.connectionState);
+    };
+    pc.oniceconnectionstatechange = () => {
+      console.log("Call ICE connection state:", pc.iceConnectionState);
     };
 
     return pc;
@@ -220,6 +221,7 @@ export function CallProvider({ children }) {
           callId: callIdRef.current,
           sdp: offer,
         });
+        setCallState("active");
       } catch (error) {
         console.error("Failed to create offer:", error);
         toast.error("Could not access camera/microphone");

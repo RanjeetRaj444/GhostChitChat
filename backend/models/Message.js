@@ -21,8 +21,22 @@ const messageSchema = new mongoose.Schema(
     },
     messageType: {
       type: String,
-      enum: ["text", "image", "video", "audio", "file"],
+      enum: ["text", "image", "video", "audio", "file", "call"],
       default: "text",
+    },
+    callType: {
+      type: String,
+      enum: ["audio", "video"],
+      default: null,
+    },
+    callStatus: {
+      type: String,
+      enum: ["completed", "missed", "declined"],
+      default: null,
+    },
+    callDuration: {
+      type: Number, // seconds
+      default: 0,
     },
     expiresAt: {
       type: Date,
