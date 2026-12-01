@@ -1,5 +1,7 @@
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import { formatDistanceToNow } from "date-fns";
+import toast from "react-hot-toast";
 import {
   FaTimes,
   FaUsers,
@@ -15,6 +17,9 @@ import {
   FaFileAlt,
   FaLink,
   FaArrowLeft,
+  FaStar,
+  FaCamera,
+  FaClock,
 } from "react-icons/fa";
 
 function GroupInfoModal({
@@ -25,12 +30,24 @@ function GroupInfoModal({
   onClose,
   onAddMembers,
   onRemoveMember,
+  onPromoteMember,
+  onDemoteMember,
+  onFetchDetails,
   onLeaveGroup,
   onDeleteGroup,
   onUpdateGroup,
+  onUploadAvatar,
+  onGetDisappearingDuration,
+  onSetDisappearingDuration,
   messages = [],
 }) {
+  const [detailedMembers, setDetailedMembers] = useState(null);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [showDisappearing, setShowDisappearing] = useState(false);
+  const [disappearingDuration, setDisappearingDurationState] = useState("off");
+  const avatarInputRef = useRef(null);
   const [showMediaGallery, setShowMediaGallery] = useState(false);
+  const [showStarredMessages, setShowStarredMessages] = useState(false);
   const [activeGalleryTab, setActiveGalleryTab] = useState("media");
   const [isEditing, setIsEditing] = useState(false);
   const [editName, setEditName] = useState(group?.name || "");
@@ -52,6 +69,11 @@ function GroupInfoModal({
   );
   const totalMediaLinksDocs =
     mediaMessages.length + docMessages.length + linkMessages.length;
+  const starredMessages = messages.filter((msg) =>
+    msg.starredBy?.some(
+      (id) => (id._id || id).toString() === currentUserId?.toString(),
+    ),
+  );
 
   const isAdmin = group?.admins?.some(
     (admin) => (admin._id || admin) === currentUserId,
@@ -61,6 +83,39 @@ function GroupInfoModal({
 
   const memberIds = group?.members?.map((m) => m._id || m) || [];
   const nonMembers = users.filter((u) => !memberIds.includes(u._id));
+
+  useEffect(() => {
+    let cancelled = false;
+    if (group?._id && onFetchDetails) {
+      onFetchDetails(group._id).then((details) => {
+        if (!cancelled && details?.members) {
+          setDetailedMembers(details.members);
+        }
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [group?._id]);
+
+  const membersToRender = detailedMembers || group?.members || [];
+
+  useEffect(() => {
+    let cancelled = false;
+    if (group?._id && onGetDisappearingDuration) {
+      onGetDisappearingDuration(group._id).then((duration) => {
+        if (!cancelled) setDisappearingDurationState(duration || "off");
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [group?._id]);
+
+  const handleDisappearingChange = async (duration) => {
+    setDisappearingDurationState(duration);
+    await onSetDisappearingDuration?.(group._id, duration);
+  };
 
   const handleSaveEdit = async () => {
     if (!editName.trim()) return;
@@ -72,6 +127,22 @@ function GroupInfoModal({
     setIsLoading(false);
     if (success) {
       setIsEditing(false);
+    }
+  };
+
+  const handleAvatarFileChange = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !group?._id) return;
+
+    setUploadingAvatar(true);
+    try {
+      const success = await onUploadAvatar?.(group._id, file);
+      if (!success) {
+        toast.error("Failed to update group photo");
+      }
+    } finally {
+      setUploadingAvatar(false);
     }
   };
 
@@ -89,6 +160,14 @@ function GroupInfoModal({
   const handleRemoveMember = async (userId) => {
     if (!window.confirm("Remove this member from the group?")) return;
     await onRemoveMember(group._id, userId);
+  };
+
+  const handlePromoteMember = async (userId) => {
+    await onPromoteMember?.(group._id, userId);
+  };
+
+  const handleDemoteMember = async (userId) => {
+    await onDemoteMember?.(group._id, userId);
   };
 
   const handleLeave = async () => {
@@ -140,11 +219,37 @@ function GroupInfoModal({
             <FaTimes className="w-4 h-4" />
           </button>
           <div className="absolute -bottom-10 left-6">
-            <img
-              src={group?.avatar || "/default-avatar.svg"}
-              alt={group?.name}
-              className="w-20 h-20 rounded-2xl border-4 border-white dark:border-neutral-800 shadow-lg object-cover"
-            />
+            <div className="relative">
+              <img
+                src={group?.avatar || "/default-avatar.svg"}
+                alt={group?.name}
+                className="w-20 h-20 rounded-2xl border-4 border-white dark:border-neutral-800 shadow-lg object-cover"
+              />
+              {isAdmin && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => avatarInputRef.current?.click()}
+                    disabled={uploadingAvatar}
+                    className="absolute bottom-0 right-0 w-7 h-7 rounded-full bg-primary-600 hover:bg-primary-700 text-white flex items-center justify-center shadow-lg transition-colors disabled:opacity-60"
+                    aria-label="Upload group photo"
+                  >
+                    {uploadingAvatar ? (
+                      <div className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+                    ) : (
+                      <FaCamera className="w-3 h-3" />
+                    )}
+                  </button>
+                  <input
+                    ref={avatarInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={handleAvatarFileChange}
+                  />
+                </>
+              )}
+            </div>
           </div>
         </div>
 
@@ -251,6 +356,58 @@ function GroupInfoModal({
               </button>
             </div>
 
+            {/* Starred messages section */}
+            <div className="mb-6">
+              <button
+                onClick={() =>
+                  starredMessages.length > 0 && setShowStarredMessages(true)
+                }
+                className="w-full flex items-center p-3 rounded-2xl bg-neutral-50 dark:bg-neutral-700/30 hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors group"
+              >
+                <div className="w-10 h-10 rounded-xl bg-primary-100 dark:bg-primary-900/30 flex items-center justify-center text-primary-600">
+                  <FaStar className="w-5 h-5" />
+                </div>
+                <div className="ml-3 flex-1 text-left">
+                  <p className="text-sm font-bold text-neutral-900 dark:text-white">
+                    Starred messages
+                  </p>
+                  <p className="text-[10px] text-neutral-500 font-medium">
+                    {starredMessages.length} starred
+                  </p>
+                </div>
+                <span className="text-neutral-400 group-hover:translate-x-1 transition-transform">
+                  →
+                </span>
+              </button>
+            </div>
+
+            {/* Disappearing messages section */}
+            <div className="mb-6">
+              <button
+                onClick={() => setShowDisappearing(true)}
+                className="w-full flex items-center p-3 rounded-2xl bg-neutral-50 dark:bg-neutral-700/30 hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors group"
+              >
+                <div className="w-10 h-10 rounded-xl bg-primary-100 dark:bg-primary-900/30 flex items-center justify-center text-primary-600">
+                  <FaClock className="w-5 h-5" />
+                </div>
+                <div className="ml-3 flex-1 text-left">
+                  <p className="text-sm font-bold text-neutral-900 dark:text-white">
+                    Disappearing messages
+                  </p>
+                  <p className="text-[10px] text-neutral-500 font-medium">
+                    {disappearingDuration === "off"
+                      ? "Off"
+                      : { "24h": "24 hours", "7d": "7 days", "90d": "90 days" }[
+                          disappearingDuration
+                        ]}
+                  </p>
+                </div>
+                <span className="text-neutral-400 group-hover:translate-x-1 transition-transform">
+                  →
+                </span>
+              </button>
+            </div>
+
             {/* Add Members Section */}
             <AnimatePresence>
               {showAddMembers && (
@@ -305,7 +462,7 @@ function GroupInfoModal({
 
             {/* Member List */}
             <div className="space-y-1">
-              {group?.members?.map((member) => {
+              {membersToRender.map((member) => {
                 const memberId = member._id || member;
                 const isMemberAdmin = group.admins?.some(
                   (a) => (a._id || a) === memberId,
@@ -344,15 +501,35 @@ function GroupInfoModal({
                           </span>
                         )}
                       </div>
+                      <p className="text-[11px] text-neutral-400 dark:text-neutral-500 mt-0.5">
+                        {isUserOnline(memberId)
+                          ? "Online"
+                          : member.lastSeen
+                            ? `Last seen ${formatDistanceToNow(new Date(member.lastSeen), { addSuffix: true })}`
+                            : member.bio || ""}
+                      </p>
                     </div>
                     {isAdmin && !isMe && !isMemberCreator && (
-                      <button
-                        onClick={() => handleRemoveMember(memberId)}
-                        className="opacity-0 group-hover:opacity-100 p-1.5 rounded-lg text-neutral-400 hover:text-error-500 hover:bg-error-50 dark:hover:bg-error-900/20 transition-all"
-                        title="Remove member"
-                      >
-                        <FaUserMinus className="w-3.5 h-3.5" />
-                      </button>
+                      <div className="opacity-0 group-hover:opacity-100 flex items-center gap-1 transition-all">
+                        <button
+                          onClick={() =>
+                            isMemberAdmin
+                              ? handleDemoteMember(memberId)
+                              : handlePromoteMember(memberId)
+                          }
+                          className="p-1.5 rounded-lg text-neutral-400 hover:text-primary-500 hover:bg-primary-50 dark:hover:bg-primary-900/20 transition-all"
+                          title={isMemberAdmin ? "Demote to member" : "Promote to admin"}
+                        >
+                          <FaCrown className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => handleRemoveMember(memberId)}
+                          className="p-1.5 rounded-lg text-neutral-400 hover:text-error-500 hover:bg-error-50 dark:hover:bg-error-900/20 transition-all"
+                          title="Remove member"
+                        >
+                          <FaUserMinus className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     )}
                   </div>
                 );
@@ -541,6 +718,103 @@ function GroupInfoModal({
                       </motion.div>
                     )}
                   </AnimatePresence>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          <AnimatePresence>
+            {showStarredMessages && (
+              <motion.div
+                initial={{ x: "100%", opacity: 0 }}
+                animate={{ x: 0, opacity: 1 }}
+                exit={{ x: "100%", opacity: 0 }}
+                className="absolute inset-0 bg-white dark:bg-neutral-900 z-[60] flex flex-col"
+              >
+                <div className="flex items-center px-4 py-3 bg-neutral-50 dark:bg-neutral-800 border-b border-neutral-200 dark:border-neutral-700">
+                  <button
+                    onClick={() => setShowStarredMessages(false)}
+                    className="p-2 -ml-2 rounded-full hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-600 dark:text-neutral-400 transition-colors"
+                  >
+                    <FaArrowLeft className="w-5 h-5" />
+                  </button>
+                  <h2 className="ml-4 text-lg font-semibold text-neutral-900 dark:text-white">
+                    Starred messages
+                  </h2>
+                </div>
+                <div className="flex-1 overflow-y-auto custom-scrollbar p-4 space-y-3">
+                  {starredMessages.length > 0 ? (
+                    starredMessages.map((msg) => (
+                      <div
+                        key={msg._id}
+                        className="p-4 bg-neutral-50 dark:bg-neutral-800 rounded-xl"
+                      >
+                        <p className="text-sm text-neutral-700 dark:text-neutral-300">
+                          {msg.content ||
+                            (msg.imageUrl ? "📷 Image" : "Message")}
+                        </p>
+                        <p className="text-xs text-neutral-400 mt-2">
+                          {new Date(msg.createdAt).toLocaleDateString()}
+                        </p>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="py-12 text-center text-neutral-500 font-medium">
+                      No starred messages
+                    </div>
+                  )}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          <AnimatePresence>
+            {showDisappearing && (
+              <motion.div
+                initial={{ x: "100%", opacity: 0 }}
+                animate={{ x: 0, opacity: 1 }}
+                exit={{ x: "100%", opacity: 0 }}
+                className="absolute inset-0 bg-white dark:bg-neutral-900 z-[60] flex flex-col"
+              >
+                <div className="flex items-center px-4 py-3 bg-neutral-50 dark:bg-neutral-800 border-b border-neutral-200 dark:border-neutral-700">
+                  <button
+                    onClick={() => setShowDisappearing(false)}
+                    className="p-2 -ml-2 rounded-full hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-600 dark:text-neutral-400 transition-colors"
+                  >
+                    <FaArrowLeft className="w-5 h-5" />
+                  </button>
+                  <h2 className="ml-4 text-lg font-semibold text-neutral-900 dark:text-white">
+                    Disappearing messages
+                  </h2>
+                </div>
+                <div className="flex-1 overflow-y-auto custom-scrollbar p-4">
+                  <p className="text-xs text-neutral-500 mb-4">
+                    New messages sent in this group will disappear after the
+                    selected duration. Existing messages are not affected.
+                  </p>
+                  <div className="space-y-2">
+                    {[
+                      { value: "off", label: "Off" },
+                      { value: "24h", label: "24 hours" },
+                      { value: "7d", label: "7 days" },
+                      { value: "90d", label: "90 days" },
+                    ].map((opt) => (
+                      <button
+                        key={opt.value}
+                        onClick={() => handleDisappearingChange(opt.value)}
+                        className={`w-full flex items-center justify-between px-4 py-3 rounded-xl text-sm font-medium transition-colors ${
+                          disappearingDuration === opt.value
+                            ? "bg-primary-50 dark:bg-primary-900/30 text-primary-600 dark:text-primary-400"
+                            : "hover:bg-neutral-50 dark:hover:bg-neutral-800 text-neutral-700 dark:text-neutral-300"
+                        }`}
+                      >
+                        {opt.label}
+                        {disappearingDuration === opt.value && (
+                          <FaCheck className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </motion.div>
             )}

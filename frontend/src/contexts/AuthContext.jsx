@@ -95,6 +95,24 @@ export function AuthProvider({ children }) {
     }
   };
 
+  // Login/register with Google
+  const loginWithGoogle = async (credential) => {
+    try {
+      const res = await api.post("/auth/google", { credential });
+      const { token: newToken, ...user } = res.data;
+      setToken(newToken);
+      setCurrentUser(user);
+      Cookies.set("token", newToken, { expires: 30 });
+      return { success: true, data: user };
+    } catch (error) {
+      console.error("Google login error:", error);
+      return {
+        success: false,
+        error: error.response?.data?.message || "Google sign-in failed",
+      };
+    }
+  };
+
   // Logout user
   const logout = async () => {
     try {
@@ -125,6 +143,71 @@ export function AuthProvider({ children }) {
     }
   };
 
+  // Update privacy settings
+  const updatePrivacy = async (privacyData) => {
+    try {
+      const res = await api.put("/users/privacy", privacyData);
+      setCurrentUser(res.data);
+      return { success: true, data: res.data };
+    } catch (error) {
+      console.error("Update privacy error:", error);
+      return {
+        success: false,
+        error: error.response?.data?.message || "Privacy update failed",
+      };
+    }
+  };
+
+  // Change password
+  const changePassword = async (currentPassword, newPassword) => {
+    try {
+      await api.put("/auth/change-password", { currentPassword, newPassword });
+      return { success: true };
+    } catch (error) {
+      console.error("Change password error:", error);
+      return {
+        success: false,
+        error: error.response?.data?.message || "Failed to change password",
+      };
+    }
+  };
+
+  // Permanently delete the current account
+  const deleteAccount = async () => {
+    try {
+      await api.delete("/auth/account");
+      setToken(null);
+      setCurrentUser(null);
+      Cookies.remove("token");
+      return { success: true };
+    } catch (error) {
+      console.error("Delete account error:", error);
+      return {
+        success: false,
+        error: error.response?.data?.message || "Failed to delete account",
+      };
+    }
+  };
+
+  // Upload a real profile avatar image
+  const uploadAvatar = async (file) => {
+    try {
+      const formData = new FormData();
+      formData.append("avatar", file);
+      const res = await api.post("/users/avatar", formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+      setCurrentUser(res.data);
+      return { success: true, data: res.data };
+    } catch (error) {
+      console.error("Upload avatar error:", error);
+      return {
+        success: false,
+        error: error.response?.data?.message || "Avatar upload failed",
+      };
+    }
+  };
+
   const value = {
     currentUser,
     token,
@@ -132,8 +215,13 @@ export function AuthProvider({ children }) {
     isAuthenticated: !!currentUser,
     register,
     login,
+    loginWithGoogle,
     logout,
     updateProfile,
+    uploadAvatar,
+    updatePrivacy,
+    changePassword,
+    deleteAccount,
     setCurrentUser,
     api,
   };

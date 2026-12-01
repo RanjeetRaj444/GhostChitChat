@@ -20,6 +20,7 @@ import { formatDistanceToNow } from "date-fns";
 import { useState, useRef, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import toast from "react-hot-toast";
+import { useCall } from "../contexts/CallContext";
 
 function ChatHeader({
   user,
@@ -34,6 +35,7 @@ function ChatHeader({
   onDeleteChat,
   onMute,
   onFavorite,
+  onReport,
   currentUser,
   isSearchOpen,
   onSearchClose,
@@ -42,6 +44,7 @@ function ChatHeader({
   const [isSearching, setIsSearching] = useState(isSearchOpen || false);
   const [searchQuery, setSearchQuery] = useState("");
   const [showMenu, setShowMenu] = useState(false);
+  const { startCall } = useCall();
   const [showCallMenu, setShowCallMenu] = useState(false);
   const menuRef = useRef(null);
   const callMenuRef = useRef(null);
@@ -210,11 +213,23 @@ function ChatHeader({
               exit={{ opacity: 0, scale: 0.95, y: 10 }}
               className="absolute right-0 top-full mt-2 w-48 bg-white dark:bg-neutral-800 rounded-2xl shadow-2xl border border-neutral-100 dark:border-neutral-700 z-[100] py-2 overflow-hidden"
             >
-              <button className="w-full flex items-center px-4 py-2.5 text-xs font-bold text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700 transition-colors">
+              <button
+                onClick={() => {
+                  setShowCallMenu(false);
+                  startCall(user, "video");
+                }}
+                className="w-full flex items-center px-4 py-2.5 text-xs font-bold text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700 transition-colors"
+              >
                 <FaVideo className="w-3.5 h-3.5 mr-3 text-primary-500" />
                 Video Call
               </button>
-              <button className="w-full flex items-center px-4 py-2.5 text-xs font-bold text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700 transition-colors">
+              <button
+                onClick={() => {
+                  setShowCallMenu(false);
+                  startCall(user, "audio");
+                }}
+                className="w-full flex items-center px-4 py-2.5 text-xs font-bold text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700 transition-colors"
+              >
                 <FaPhoneAlt className="w-3.5 h-3.5 mr-3 text-secondary-500" />
                 Voice Call
               </button>
@@ -293,7 +308,12 @@ function ChatHeader({
               <button
                 onClick={() => {
                   setShowMenu(false);
-                  toast.success("User reported for review!");
+                  const reason = window.prompt(
+                    `Report ${user.username}? Please describe the issue:`,
+                  );
+                  if (reason && reason.trim()) {
+                    onReport?.(user._id, reason.trim());
+                  }
                 }}
                 className="w-full flex items-center px-4 py-2.5 text-xs font-bold text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700 transition-colors"
               >

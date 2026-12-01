@@ -17,11 +17,19 @@ const userSchema = new mongoose.Schema(
       unique: true,
       trim: true,
       lowercase: true,
+      match: [/^[^\s@]+@[^\s@]+\.[^\s@]+$/, "Invalid email address"],
     },
     password: {
       type: String,
-      required: true,
+      required: function () {
+        return !this.googleId;
+      },
       minlength: 6,
+    },
+    googleId: {
+      type: String,
+      unique: true,
+      sparse: true,
     },
     avatar: {
       type: String,
@@ -53,6 +61,15 @@ const userSchema = new mongoose.Schema(
     lastSeen: {
       type: Date,
       default: Date.now,
+    },
+    lastSeenVisibility: {
+      type: String,
+      enum: ["everyone", "contacts", "nobody"],
+      default: "everyone",
+    },
+    readReceiptsEnabled: {
+      type: Boolean,
+      default: true,
     },
     contacts: [
       {
@@ -117,6 +134,7 @@ userSchema.methods.comparePassword = async function (candidatePassword) {
 // Method to return user data without sensitive information
 userSchema.methods.toJSON = function () {
   const user = this.toObject();
+  user.hasPassword = !!user.password;
   delete user.password;
   return user;
 };

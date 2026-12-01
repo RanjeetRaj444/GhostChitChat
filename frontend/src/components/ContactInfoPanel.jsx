@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import { useCall } from "../contexts/CallContext";
 import {
   FaArrowLeft,
   FaSearch,
@@ -24,6 +25,7 @@ import {
   FaVideo,
   FaLink,
   FaFileAlt,
+  FaFlag,
 } from "react-icons/fa";
 import toast from "react-hot-toast";
 
@@ -34,6 +36,7 @@ function ContactInfoPanel({
   onBlock,
   onUnblock,
   onMute,
+  onReport,
   onFavorite,
   onClearChat,
   onDeleteChat,
@@ -44,9 +47,15 @@ function ContactInfoPanel({
   users = [],
   onCreateGroup,
   onSelectGroup,
+  onGetDisappearingDuration,
+  onSetDisappearingDuration,
+  onOpenPrivacySettings,
 }) {
+  const { startCall } = useCall();
   const [showStarredMessages, setShowStarredMessages] = useState(false);
   const [showMediaGallery, setShowMediaGallery] = useState(false);
+  const [showDisappearing, setShowDisappearing] = useState(false);
+  const [disappearingDuration, setDisappearingDurationState] = useState("off");
   const [showCreateGroup, setShowCreateGroup] = useState(false);
   const [groupName, setGroupName] = useState("");
   const [groupDescription, setGroupDescription] = useState("");
@@ -55,7 +64,24 @@ function ContactInfoPanel({
   const [memberSearch, setMemberSearch] = useState("");
   const [activeGalleryTab, setActiveGalleryTab] = useState("media"); // media, docs, links
 
+  useEffect(() => {
+    let cancelled = false;
+    if (user?._id && onGetDisappearingDuration) {
+      onGetDisappearingDuration(user._id).then((duration) => {
+        if (!cancelled) setDisappearingDurationState(duration || "off");
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [user?._id]);
+
   if (!user) return null;
+
+  const handleDisappearingChange = async (duration) => {
+    setDisappearingDurationState(duration);
+    await onSetDisappearingDuration?.(user._id, duration);
+  };
 
   const isBlocked = user.blockedByMe;
   const isMuted = currentUser?.mutedUsers?.includes(user._id);
@@ -142,9 +168,6 @@ function ContactInfoPanel({
       label: isMuted ? "Unmute notifications" : "Mute notifications",
       onClick: () => {
         onMute?.(user._id);
-        toast.success(
-          isMuted ? "Notifications unmuted" : "Notifications muted",
-        );
       },
     },
     {
@@ -174,21 +197,29 @@ function ContactInfoPanel({
     {
       icon: FaLock,
       label: "Encryption",
-      subtitle: "Messages are end-to-end encrypted. Tap to verify.",
+      subtitle: "Messages are encrypted at rest on our servers.",
       onClick: () =>
-        toast.success("Your messages are secured with end-to-end encryption"),
+        toast.success(
+          "Message content is encrypted (AES-256) before being stored. This protects against a database breach, but isn't end-to-end encryption — our servers can still process messages to deliver them to you.",
+          { duration: 6000 },
+        ),
     },
     {
       icon: FaClock,
       label: "Disappearing messages",
-      subtitle: "Off",
-      onClick: () => toast("Disappearing messages coming soon!"),
+      subtitle:
+        disappearingDuration === "off"
+          ? "Off"
+          : { "24h": "24 hours", "7d": "7 days", "90d": "90 days" }[
+              disappearingDuration
+            ],
+      onClick: () => setShowDisappearing(true),
     },
     {
       icon: FaShieldAlt,
       label: "Advanced chat privacy",
-      subtitle: "Off",
-      onClick: () => toast("Advanced privacy settings coming soon!"),
+      subtitle: "Last seen, read receipts",
+      onClick: () => onOpenPrivacySettings?.(),
     },
   ];
 
@@ -354,6 +385,61 @@ function ContactInfoPanel({
               </p>
             </div>
           ))}
+        </div>
+      </motion.div>
+    );
+  }
+
+  // Disappearing Messages View
+  if (showDisappearing) {
+    const durationOptions = [
+      { value: "off", label: "Off" },
+      { value: "24h", label: "24 hours" },
+      { value: "7d", label: "7 days" },
+      { value: "90d", label: "90 days" },
+    ];
+    return (
+      <motion.div
+        initial={{ x: "100%", opacity: 0 }}
+        animate={{ x: 0, opacity: 1 }}
+        exit={{ x: "100%", opacity: 0 }}
+        transition={{ type: "spring", damping: 25, stiffness: 200 }}
+        className="fixed xl:relative inset-0 xl:inset-auto md:inset-y-0 md:right-0 md:left-auto h-full w-full md:w-[380px] md:min-w-[380px] bg-white dark:bg-neutral-900 xl:border-l border-neutral-200 dark:border-neutral-700 flex flex-col overflow-hidden z-50 xl:z-auto shadow-2xl xl:shadow-none"
+      >
+        <div className="flex items-center px-4 py-3 bg-neutral-50 dark:bg-neutral-800 border-b border-neutral-200 dark:border-neutral-700">
+          <button
+            onClick={() => setShowDisappearing(false)}
+            className="p-2 -ml-2 rounded-full hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-600 dark:text-neutral-400 transition-colors"
+          >
+            <FaArrowLeft className="w-5 h-5" />
+          </button>
+          <h2 className="ml-4 text-lg font-semibold text-neutral-900 dark:text-white">
+            Disappearing messages
+          </h2>
+        </div>
+        <div className="flex-1 overflow-y-auto custom-scrollbar p-4">
+          <p className="text-xs text-neutral-500 mb-4">
+            New messages sent in this chat will disappear after the selected
+            duration. Existing messages are not affected.
+          </p>
+          <div className="space-y-2">
+            {durationOptions.map((opt) => (
+              <button
+                key={opt.value}
+                onClick={() => handleDisappearingChange(opt.value)}
+                className={`w-full flex items-center justify-between px-4 py-3 rounded-xl text-sm font-medium transition-colors ${
+                  disappearingDuration === opt.value
+                    ? "bg-primary-50 dark:bg-primary-900/30 text-primary-600 dark:text-primary-400"
+                    : "hover:bg-neutral-50 dark:hover:bg-neutral-800 text-neutral-700 dark:text-neutral-300"
+                }`}
+              >
+                {opt.label}
+                {disappearingDuration === opt.value && (
+                  <FaCheck className="w-3.5 h-3.5" />
+                )}
+              </button>
+            ))}
+          </div>
         </div>
       </motion.div>
     );
@@ -584,7 +670,7 @@ function ContactInfoPanel({
           {/* Quick Actions */}
           <div className="flex items-center gap-6 mt-6">
             <button
-              onClick={() => toast("Audio call coming soon!")}
+              onClick={() => startCall(user, "audio")}
               className="flex flex-col items-center gap-1.5 group"
             >
               <div className="w-12 h-12 rounded-2xl border-2 border-primary-500 flex items-center justify-center group-hover:bg-primary-500/10 transition-colors">
@@ -595,7 +681,7 @@ function ContactInfoPanel({
               </span>
             </button>
             <button
-              onClick={() => toast("Video call coming soon!")}
+              onClick={() => startCall(user, "video")}
               className="flex flex-col items-center gap-1.5 group"
             >
               <div className="w-12 h-12 rounded-2xl border-2 border-primary-500 flex items-center justify-center group-hover:bg-primary-500/10 transition-colors">
@@ -746,6 +832,24 @@ function ContactInfoPanel({
                 </span>
               </>
             )}
+          </button>
+
+          {/* Report */}
+          <button
+            onClick={() => {
+              const reason = window.prompt(
+                `Report ${user.username}? Please describe the issue:`,
+              );
+              if (reason && reason.trim()) {
+                onReport?.(user._id, reason.trim());
+              }
+            }}
+            className="w-full flex items-center px-6 py-3.5 hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors text-left"
+          >
+            <FaFlag className="w-5 h-5 text-error-500" />
+            <span className="ml-5 text-sm font-medium text-error-500">
+              Report {user.username}
+            </span>
           </button>
 
           {/* Delete */}

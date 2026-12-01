@@ -19,9 +19,11 @@ import ForwardModal from "../components/ForwardModal";
 import MessageInfoModal from "../components/MessageInfoModal";
 import { motion, AnimatePresence } from "framer-motion";
 import toast from "react-hot-toast";
+import { FaTimes, FaShare, FaTrash } from "react-icons/fa";
 
 function ChatPage() {
   const [showProfileModal, setShowProfileModal] = useState(false);
+  const [profileModalTab, setProfileModalTab] = useState("profile");
   const [showCreateGroupModal, setShowCreateGroupModal] = useState(false);
   const [showGroupInfoModal, setShowGroupInfoModal] = useState(false);
   const [showContactInfoModal, setShowContactInfoModal] = useState(false);
@@ -31,6 +33,8 @@ function ChatPage() {
   const [scrollTrigger, setScrollTrigger] = useState(0);
   const [contactToDelete, setContactToDelete] = useState(null);
   const [isDeletingContact, setIsDeletingContact] = useState(false);
+  const [groupToDelete, setGroupToDelete] = useState(null);
+  const [isDeletingGroup, setIsDeletingGroup] = useState(false);
   const [clearingTarget, setClearingTarget] = useState(null); // { id: string, type: 'private' | 'group' }
   const [isClearingChat, setIsClearingChat] = useState(false);
   const [forwardingMessage, setForwardingMessage] = useState(null);
@@ -77,6 +81,11 @@ function ChatPage() {
     muteUser,
     toggleFavorite,
     toggleStar,
+    togglePin,
+    forwardMessage,
+    reportUser,
+    getDisappearingDuration,
+    setDisappearingDuration,
     sendVideo,
     sendAudio,
     sendFile,
@@ -102,13 +111,21 @@ function ChatPage() {
     createGroup,
     addMembers,
     removeMember,
+    promoteMember,
+    demoteMember,
+    fetchGroupDetails,
     leaveGroup,
     deleteGroup,
     updateGroup,
+    uploadGroupAvatar,
+    getGroupDisappearingDuration,
+    setGroupDisappearingDuration,
     clearGroupChat,
     muteGroup,
     toggleGroupFavorite,
     toggleGroupStar,
+    toggleGroupPin,
+    forwardGroupMessage,
     sendGroupVideo,
     sendGroupAudio,
     sendGroupFile,
@@ -180,11 +197,11 @@ function ChatPage() {
     }
   };
 
-  const handleReact = async (messageId, emoji) => {
+  const handleReact = async (messageId, emoji, targetUserId = null) => {
     if (selectedUser) {
-      await reactToMessage(messageId, emoji);
+      await reactToMessage(messageId, emoji, targetUserId);
     } else if (selectedGroup) {
-      await reactToGroupMessage(messageId, emoji);
+      await reactToGroupMessage(messageId, emoji, targetUserId);
     }
   };
 
@@ -260,7 +277,7 @@ function ChatPage() {
           }
         } else {
           if (selectedUser) {
-            await api.post(`/group-messages/${mid}/forward`, {
+            await api.post(`/messages/${mid}/forward`, {
               targetGroupId: target.id,
             });
           } else {
@@ -359,6 +376,23 @@ function ChatPage() {
     }
   };
 
+  const handleDeleteGroup = async () => {
+    if (!groupToDelete) return;
+
+    setIsDeletingGroup(true);
+    try {
+      const success = await deleteGroup(groupToDelete._id);
+      if (success) {
+        setGroupToDelete(null);
+      }
+    } catch (err) {
+      console.error("Delete group error:", err);
+      toast.error("An error occurred while deleting the group");
+    } finally {
+      setIsDeletingGroup(false);
+    }
+  };
+
   const handleClearChat = async (keepStarred) => {
     if (!clearingTarget) return;
 
@@ -411,7 +445,10 @@ function ChatPage() {
             selectedUser={selectedUser}
             onSelectUser={handleSelectUser}
             onLogout={handleLogout}
-            onOpenProfile={() => setShowProfileModal(true)}
+            onOpenProfile={() => {
+              setProfileModalTab("profile");
+              setShowProfileModal(true);
+            }}
             currentUser={currentUser}
             isUserOnline={isUserOnline}
             isUserTyping={isUserTyping}
@@ -460,6 +497,7 @@ function ChatPage() {
                       onDeleteChat={(user) => setContactToDelete(user)}
                       onMute={muteUser}
                       onFavorite={toggleFavorite}
+                      onReport={reportUser}
                       currentUser={currentUser}
                       isSearchOpen={isSearchOpen}
                       onSearchClose={() => setIsSearchOpen(false)}
@@ -478,9 +516,15 @@ function ChatPage() {
                       onClearChat={(groupId) =>
                         setClearingTarget({ id: groupId, type: "group" })
                       }
-                      onDeleteChat={deleteGroup}
+                      onDeleteChat={(group) => setGroupToDelete(group)}
                       onMute={muteGroup}
                       onFavorite={toggleGroupFavorite}
+                      onReport={(reason) =>
+                        reportUser(
+                          selectedGroup?.createdBy?._id || selectedGroup?.createdBy,
+                          `Group "${selectedGroup?.name}": ${reason}`,
+                        )
+                      }
                       currentUser={currentUser}
                     />
                   )}
@@ -601,6 +645,15 @@ function ChatPage() {
                     onEditMessage={handleEditMessage}
                     isBlocked={selectedUser?.blockedByMe}
                     hasBlockedMe={selectedUser?.hasBlockedMe}
+                    mentionCandidates={
+                      selectedGroup
+                        ? (selectedGroup.members || []).filter(
+                            (m) => (m._id || m) !== currentUser._id,
+                          )
+                        : selectedUser
+                          ? [selectedUser]
+                          : []
+                    }
                   />
                 </motion.div>
               ) : (
@@ -696,7 +749,15 @@ function ChatPage() {
                 onBlock={blockUser}
                 onUnblock={unblockUser}
                 onMute={muteUser}
+                onReport={reportUser}
                 onFavorite={toggleFavorite}
+                onGetDisappearingDuration={getDisappearingDuration}
+                onSetDisappearingDuration={setDisappearingDuration}
+                onOpenPrivacySettings={() => {
+                  setShowContactInfoModal(false);
+                  setProfileModalTab("privacy");
+                  setShowProfileModal(true);
+                }}
                 onClearChat={(userId) =>
                   setClearingTarget({ id: userId, type: "private" })
                 }
@@ -729,7 +790,11 @@ function ChatPage() {
           <UserProfileModal
             key="profile-modal"
             user={currentUser}
-            onClose={() => setShowProfileModal(false)}
+            initialTab={profileModalTab}
+            onClose={() => {
+              setShowProfileModal(false);
+              setProfileModalTab("profile");
+            }}
             onUpdate={() => setShowProfileModal(false)}
           />
         )}
@@ -754,9 +819,15 @@ function ChatPage() {
             onClose={() => setShowGroupInfoModal(false)}
             onAddMembers={addMembers}
             onRemoveMember={removeMember}
+            onPromoteMember={promoteMember}
+            onDemoteMember={demoteMember}
+            onFetchDetails={fetchGroupDetails}
             onLeaveGroup={leaveGroup}
             onDeleteGroup={deleteGroup}
             onUpdateGroup={updateGroup}
+            onUploadAvatar={uploadGroupAvatar}
+            onGetDisappearingDuration={getGroupDisappearingDuration}
+            onSetDisappearingDuration={setGroupDisappearingDuration}
             messages={groupMessages}
           />
         )}
@@ -774,6 +845,22 @@ function ChatPage() {
             cancelText="Cancel"
             isDanger={true}
             loading={isDeletingContact}
+          />
+        )}
+
+        {/* Delete Group Confirmation Modal */}
+        {!!groupToDelete && (
+          <ConfirmationModal
+            key="delete-group-modal"
+            isOpen={!!groupToDelete}
+            onClose={() => setGroupToDelete(null)}
+            onConfirm={handleDeleteGroup}
+            title="Delete Group?"
+            message={`Are you sure you want to delete "${groupToDelete?.name}"? This will permanently delete the group and all its messages for everyone. This action cannot be undone.`}
+            confirmText="Delete Group"
+            cancelText="Cancel"
+            isDanger={true}
+            loading={isDeletingGroup}
           />
         )}
 

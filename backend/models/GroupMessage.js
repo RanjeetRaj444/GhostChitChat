@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { encryptedContentPlugin } from "../utils/encryptedContentPlugin.js";
 
 const groupMessageSchema = new mongoose.Schema(
   {
@@ -21,6 +22,11 @@ const groupMessageSchema = new mongoose.Schema(
       type: String,
       enum: ["text", "image", "video", "audio", "file"],
       default: "text",
+    },
+    expiresAt: {
+      type: Date,
+      default: null,
+      index: { expires: 0 },
     },
     imageUrl: {
       type: String,
@@ -48,6 +54,12 @@ const groupMessageSchema = new mongoose.Schema(
       ref: "GroupMessage",
       default: null,
     },
+    mentions: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "ChatUser",
+      },
+    ],
     // Reactions - array of user reactions
     reactions: [
       {
@@ -129,6 +141,8 @@ const groupMessageSchema = new mongoose.Schema(
 groupMessageSchema.index({ group: 1, createdAt: -1 });
 groupMessageSchema.index({ sender: 1 });
 
+groupMessageSchema.plugin(encryptedContentPlugin);
+
 // Get messages for a group with pagination
 groupMessageSchema.statics.getGroupMessages = async function (
   groupId,
@@ -153,6 +167,7 @@ groupMessageSchema.statics.getGroupMessages = async function (
       },
     })
     .populate("reactions.user", "username avatar")
+    .populate("mentions", "username")
     .lean();
 };
 
@@ -174,6 +189,9 @@ groupMessageSchema.statics.markAsRead = async function (groupId, userId) {
   );
 };
 
+// Note: this regex match runs against the stored (encrypted) content, so it
+// will not match encrypted messages. Not currently called from the frontend
+// (client-side search filters already-decrypted loaded messages instead).
 groupMessageSchema.statics.searchGroupMessages = async function (
   groupId,
   userId,

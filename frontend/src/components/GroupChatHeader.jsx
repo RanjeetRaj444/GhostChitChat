@@ -31,6 +31,7 @@ function GroupChatHeader({
   onDeleteChat,
   onMute,
   onFavorite,
+  onReport,
   currentUser,
 }) {
   const [isSearching, setIsSearching] = useState(false);
@@ -184,11 +185,23 @@ function GroupChatHeader({
                     exit={{ opacity: 0, scale: 0.95, y: 10 }}
                     className="absolute right-0 top-full mt-2 w-48 bg-white dark:bg-neutral-800 rounded-2xl shadow-2xl border border-neutral-100 dark:border-neutral-700 z-[100] py-2 overflow-hidden"
                   >
-                    <button className="w-full flex items-center px-4 py-2.5 text-xs font-bold text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700 transition-colors">
+                    <button
+                      onClick={() => {
+                        setShowCallMenu(false);
+                        toast("Video calling is coming soon!");
+                      }}
+                      className="w-full flex items-center px-4 py-2.5 text-xs font-bold text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700 transition-colors"
+                    >
                       <FaVideo className="w-3.5 h-3.5 mr-3 text-primary-500" />
                       Video Call
                     </button>
-                    <button className="w-full flex items-center px-4 py-2.5 text-xs font-bold text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700 transition-colors">
+                    <button
+                      onClick={() => {
+                        setShowCallMenu(false);
+                        toast("Voice calling is coming soon!");
+                      }}
+                      className="w-full flex items-center px-4 py-2.5 text-xs font-bold text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700 transition-colors"
+                    >
                       <FaPhoneAlt className="w-3.5 h-3.5 mr-3 text-secondary-500" />
                       Voice Call
                     </button>
@@ -267,7 +280,12 @@ function GroupChatHeader({
                     <button
                       onClick={() => {
                         setShowMenu(false);
-                        toast.success("Group reported");
+                        const reason = window.prompt(
+                          `Report "${group?.name}"? Please describe the issue:`,
+                        );
+                        if (reason && reason.trim()) {
+                          onReport?.(reason.trim());
+                        }
                       }}
                       className="w-full flex items-center px-4 py-2.5 text-xs font-bold text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700 transition-colors"
                     >
@@ -289,7 +307,7 @@ function GroupChatHeader({
                     <button
                       onClick={() => {
                         setShowMenu(false);
-                        onDeleteChat?.(group?._id);
+                        onDeleteChat?.(group);
                       }}
                       className="w-full flex items-center px-4 py-2.5 text-xs font-bold text-error-600 hover:bg-error-50 transition-colors"
                     >

@@ -28,8 +28,10 @@ function ChatInput({
   onEditMessage,
   isBlocked,
   hasBlockedMe,
+  mentionCandidates = [],
 }) {
   const [message, setMessage] = useState("");
+  const [mentionQuery, setMentionQuery] = useState(null);
   const [isTyping, setIsTyping] = useState(false);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [showAttachmentMenu, setShowAttachmentMenu] = useState(false);
@@ -204,6 +206,33 @@ function ChatInput({
   const handleCancelEdit = () => {
     setMessage("");
     onCancelEdit?.();
+  };
+
+  const detectMentionQuery = (text, caretPos) => {
+    const upToCaret = text.slice(0, caretPos);
+    const match = upToCaret.match(/(?:^|\s)@([a-zA-Z0-9_]*)$/);
+    return match ? match[1] : null;
+  };
+
+  const handleMessageChange = (e) => {
+    const value = e.target.value;
+    setMessage(value);
+    setMentionQuery(detectMentionQuery(value, e.target.selectionStart));
+  };
+
+  const handleMessageCaretMove = (e) => {
+    setMentionQuery(detectMentionQuery(e.target.value, e.target.selectionStart));
+  };
+
+  const handleSelectMention = (user) => {
+    const caretPos = inputRef.current?.selectionStart ?? message.length;
+    const upToCaret = message.slice(0, caretPos);
+    const afterCaret = message.slice(caretPos);
+    const replaced = upToCaret.replace(/@([a-zA-Z0-9_]*)$/, `@${user.username} `);
+    const newMessage = replaced + afterCaret;
+    setMessage(newMessage);
+    setMentionQuery(null);
+    requestAnimationFrame(() => inputRef.current?.focus());
   };
 
   const handleSubmit = async (e) => {
@@ -585,25 +614,62 @@ function ChatInput({
               className="hidden"
             />
 
-            <input
-              type="text"
-              ref={inputRef}
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              placeholder={
-                editingMessage
-                  ? "Edit your message..."
-                  : selectedImage ||
-                      selectedVideo ||
-                      selectedAudio ||
-                      selectedFile
-                    ? "Add a caption..."
-                    : "Type a message..."
-              }
-              className="input py-2"
-              autoComplete="off"
-              disabled={isUploading}
-            />
+            <div className="relative flex-1">
+              {mentionQuery !== null && (
+                <div className="absolute bottom-full mb-2 left-0 w-56 max-h-48 overflow-y-auto bg-white dark:bg-neutral-800 rounded-xl shadow-2xl border border-neutral-100 dark:border-neutral-700 z-50 py-1">
+                  {mentionCandidates
+                    .filter((u) =>
+                      u.username.toLowerCase().startsWith(mentionQuery.toLowerCase()),
+                    )
+                    .slice(0, 6)
+                    .map((u) => (
+                      <button
+                        key={u._id}
+                        type="button"
+                        onClick={() => handleSelectMention(u)}
+                        className="w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-neutral-50 dark:hover:bg-neutral-700 text-left"
+                      >
+                        <img
+                          src={u.avatar || "/default-avatar.svg"}
+                          alt={u.username}
+                          className="w-6 h-6 rounded-full object-cover"
+                        />
+                        <span className="font-medium text-neutral-800 dark:text-neutral-200">
+                          {u.username}
+                        </span>
+                      </button>
+                    ))}
+                  {mentionCandidates.filter((u) =>
+                    u.username.toLowerCase().startsWith(mentionQuery.toLowerCase()),
+                  ).length === 0 && (
+                    <div className="px-3 py-2 text-xs text-neutral-400">
+                      No matching users
+                    </div>
+                  )}
+                </div>
+              )}
+              <input
+                type="text"
+                ref={inputRef}
+                value={message}
+                onChange={handleMessageChange}
+                onKeyUp={handleMessageCaretMove}
+                onClick={handleMessageCaretMove}
+                placeholder={
+                  editingMessage
+                    ? "Edit your message..."
+                    : selectedImage ||
+                        selectedVideo ||
+                        selectedAudio ||
+                        selectedFile
+                      ? "Add a caption..."
+                      : "Type a message..."
+                }
+                className="input py-2 w-full"
+                autoComplete="off"
+                disabled={isUploading}
+              />
+            </div>
 
             <button
               type="submit"

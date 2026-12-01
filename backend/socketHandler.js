@@ -4,20 +4,35 @@ const connectedUsers = new Map();
 // Maps `${senderId}-${receiverId}` => true (typing status)
 const typingUsers = new Map();
 
+// Maps userId => { peerId, callId } for an active/ringing 1:1 call
+const activeCalls = new Map();
+
+import jwt from "jsonwebtoken";
 import Message from "./models/Message.js";
+import User from "./models/User.js";
 
 export const socketHandler = (io) => {
+  io.use((socket, next) => {
+    try {
+      const token = socket.handshake.auth?.token;
+      if (!token) return next(new Error("Authentication required"));
+      const decoded = jwt.verify(token, process.env.JWT_SECRET);
+      socket.userId = decoded.id;
+      next();
+    } catch (error) {
+      next(new Error("Authentication failed"));
+    }
+  });
+
   io.on("connection", (socket) => {
     console.log("New client connected", socket.id);
 
-    socket.on("user_login", (userId) => {
+    socket.on("user_login", () => {
+      const userId = socket.userId;
       if (!connectedUsers.has(userId)) {
         connectedUsers.set(userId, new Set());
       }
       connectedUsers.get(userId).add(socket.id);
-
-      // Store userId on socket for later use
-      socket.userId = userId;
 
       console.log(`User ${userId} connected on socket ${socket.id}`);
 
@@ -96,10 +111,17 @@ export const socketHandler = (io) => {
       }
     });
 
-    socket.on("mark_read", (data) => {
+    socket.on("mark_read", async (data) => {
       const { senderId, receiverId } = data;
       // senderId is the person who SENT the messages (User B)
       // receiverId is the person READING them (User A, current socket)
+
+      const reader = await User.findById(receiverId).select(
+        "readReceiptsEnabled",
+      );
+      if (reader && reader.readReceiptsEnabled === false) {
+        return; // Reader has disabled read receipts; don't tell the sender.
+      }
 
       const senderSockets = connectedUsers.get(senderId);
       if (senderSockets) {
@@ -237,8 +259,15 @@ export const socketHandler = (io) => {
     });
 
     // Mark group messages as read
-    socket.on("group_mark_read", (data) => {
+    socket.on("group_mark_read", async (data) => {
       const { groupId, userId } = data;
+
+      const reader = await User.findById(userId).select(
+        "readReceiptsEnabled",
+      );
+      if (reader && reader.readReceiptsEnabled === false) {
+        return; // Reader has disabled read receipts; don't notify the group.
+      }
 
       // Notify other members that this user has read messages
       socket.to(`group:${groupId}`).emit("group_messages_read", {
@@ -285,6 +314,101 @@ export const socketHandler = (io) => {
       });
     });
 
+    // ==================== 1:1 CALL SIGNALING ====================
+    // All events are relayed via the connectedUsers map, same pattern as
+    // private_message. The server never inspects SDP/ICE payloads.
+
+    socket.on("call_invite", (data) => {
+      const { targetUserId, callType, callId, callerProfile } = data;
+      const callerId = socket.userId;
+      const targetSockets = connectedUsers.get(targetUserId);
+
+      if (!targetSockets || targetSockets.size === 0) {
+        socket.emit("call_unavailable", { callId, targetUserId });
+        return;
+      }
+      if (activeCalls.has(callerId) || activeCalls.has(targetUserId)) {
+        socket.emit("call_busy", { callId, targetUserId });
+        return;
+      }
+
+      activeCalls.set(callerId, { peerId: targetUserId, callId });
+      activeCalls.set(targetUserId, { peerId: callerId, callId });
+
+      targetSockets.forEach((sockId) =>
+        io.to(sockId).emit("call_invite", {
+          callId,
+          callType,
+          callerId,
+          callerProfile,
+        }),
+      );
+    });
+
+    socket.on("call_answer", (data) => {
+      const { targetUserId, callId } = data;
+      const targetSockets = connectedUsers.get(targetUserId);
+      if (targetSockets) {
+        targetSockets.forEach((sockId) =>
+          io.to(sockId).emit("call_answer", { callId, calleeId: socket.userId }),
+        );
+      }
+    });
+
+    socket.on("call_reject", (data) => {
+      const { targetUserId, callId } = data;
+      activeCalls.delete(socket.userId);
+      activeCalls.delete(targetUserId);
+      const targetSockets = connectedUsers.get(targetUserId);
+      if (targetSockets) {
+        targetSockets.forEach((sockId) =>
+          io.to(sockId).emit("call_reject", { callId }),
+        );
+      }
+    });
+
+    socket.on("call_end", (data) => {
+      const { targetUserId, callId } = data;
+      activeCalls.delete(socket.userId);
+      activeCalls.delete(targetUserId);
+      const targetSockets = connectedUsers.get(targetUserId);
+      if (targetSockets) {
+        targetSockets.forEach((sockId) =>
+          io.to(sockId).emit("call_end", { callId }),
+        );
+      }
+    });
+
+    socket.on("call_offer", (data) => {
+      const { targetUserId, callId, sdp } = data;
+      const targetSockets = connectedUsers.get(targetUserId);
+      if (targetSockets) {
+        targetSockets.forEach((sockId) =>
+          io.to(sockId).emit("call_offer", { callId, sdp, callerId: socket.userId }),
+        );
+      }
+    });
+
+    socket.on("call_answer_sdp", (data) => {
+      const { targetUserId, callId, sdp } = data;
+      const targetSockets = connectedUsers.get(targetUserId);
+      if (targetSockets) {
+        targetSockets.forEach((sockId) =>
+          io.to(sockId).emit("call_answer_sdp", { callId, sdp }),
+        );
+      }
+    });
+
+    socket.on("call_ice_candidate", (data) => {
+      const { targetUserId, callId, candidate } = data;
+      const targetSockets = connectedUsers.get(targetUserId);
+      if (targetSockets) {
+        targetSockets.forEach((sockId) =>
+          io.to(sockId).emit("call_ice_candidate", { callId, candidate }),
+        );
+      }
+    });
+
     socket.on("disconnect", () => {
       console.log("Client disconnected", socket.id);
 
@@ -295,6 +419,19 @@ export const socketHandler = (io) => {
             connectedUsers.delete(userId);
             console.log(`User ${userId} went offline`);
             io.emit("user_status", { userId, status: "offline" });
+
+            // End any active/ringing call this user was part of
+            const call = activeCalls.get(userId);
+            if (call) {
+              activeCalls.delete(userId);
+              activeCalls.delete(call.peerId);
+              const peerSockets = connectedUsers.get(call.peerId);
+              if (peerSockets) {
+                peerSockets.forEach((sockId) =>
+                  io.to(sockId).emit("call_end", { callId: call.callId }),
+                );
+              }
+            }
 
             // Clear typing indicators for this user
             for (const key of typingUsers.keys()) {

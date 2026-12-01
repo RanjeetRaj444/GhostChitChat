@@ -76,4 +76,31 @@ export const upload = multer({
   fileFilter: fileFilter,
 });
 
+// Separate storage/upload for profile and group avatars
+const avatarStorage = new CloudinaryStorage({
+  cloudinary: cloudinary,
+  params: async () => ({
+    folder: "chat/avatars",
+    resource_type: "image",
+    public_id: `${Date.now()}-${Math.round(Math.random() * 1e9)}`,
+    transformation: [{ width: 512, height: 512, crop: "fill", gravity: "face" }],
+  }),
+});
+
+const avatarFileFilter = (req, file, cb) => {
+  if (file.mimetype.startsWith("image/")) {
+    cb(null, true);
+  } else {
+    cb(new Error("Only image files are allowed for avatars!"), false);
+  }
+};
+
+export const avatarUpload = multer({
+  storage: avatarStorage,
+  limits: {
+    fileSize: 5 * 1024 * 1024,
+  },
+  fileFilter: avatarFileFilter,
+});
+
 export default upload;

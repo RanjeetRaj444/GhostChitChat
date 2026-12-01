@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { format } from "date-fns";
 import { motion, AnimatePresence } from "framer-motion";
+import toast from "react-hot-toast";
 import {
   FaMoon,
   FaSun,
@@ -48,6 +49,47 @@ function Sidebar({
   const [searchQuery, setSearchQuery] = useState("");
   const [showAllUsers, setShowAllUsers] = useState(false);
   const [activeTab, setActiveTab] = useState("chats"); // "chats" or "groups"
+  const [viewingArchived, setViewingArchived] = useState(false);
+
+  const storageKey = (name) => `${name}_${currentUser?._id || "anon"}`;
+  const loadIdSet = (name) => {
+    try {
+      return new Set(JSON.parse(localStorage.getItem(storageKey(name)) || "[]"));
+    } catch {
+      return new Set();
+    }
+  };
+  const [pinnedChatIds, setPinnedChatIds] = useState(() => loadIdSet("pinnedChats"));
+  const [archivedChatIds, setArchivedChatIds] = useState(() => loadIdSet("archivedChats"));
+  const [forcedUnreadIds, setForcedUnreadIds] = useState(() => loadIdSet("forcedUnreadChats"));
+
+  const persistIdSet = (name, set) => {
+    localStorage.setItem(storageKey(name), JSON.stringify([...set]));
+  };
+
+  const toggleIdInSet = (set, setter, name, id) => {
+    const next = new Set(set);
+    const wasPresent = next.has(id);
+    if (wasPresent) next.delete(id);
+    else next.add(id);
+    setter(next);
+    persistIdSet(name, next);
+    return !wasPresent;
+  };
+
+  const togglePinChat = (userId) =>
+    toggleIdInSet(pinnedChatIds, setPinnedChatIds, "pinnedChats", userId);
+  const toggleArchiveChat = (userId) =>
+    toggleIdInSet(archivedChatIds, setArchivedChatIds, "archivedChats", userId);
+  const toggleMarkUnread = (userId) =>
+    toggleIdInSet(forcedUnreadIds, setForcedUnreadIds, "forcedUnreadChats", userId);
+  const clearForcedUnread = (userId) => {
+    if (!forcedUnreadIds.has(userId)) return;
+    const next = new Set(forcedUnreadIds);
+    next.delete(userId);
+    setForcedUnreadIds(next);
+    persistIdSet("forcedUnreadChats", next);
+  };
 
   // Close dropdown when clicking anywhere else
   useEffect(() => {
@@ -68,10 +110,27 @@ function Sidebar({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [activeDropdown]);
 
-  // Filter conversations by search query
-  const filteredConversations = conversations.filter((conv) =>
-    conv.user.username.toLowerCase().includes(searchQuery.toLowerCase()),
-  );
+  // Filter conversations by search query, archive state, then pinned-first
+  const filteredConversations = conversations
+    .filter((conv) =>
+      conv.user.username.toLowerCase().includes(searchQuery.toLowerCase()),
+    )
+    .filter((conv) =>
+      viewingArchived
+        ? archivedChatIds.has(conv.user._id)
+        : !archivedChatIds.has(conv.user._id),
+    )
+    .map((conv) => ({
+      ...conv,
+      unreadCount: forcedUnreadIds.has(conv.user._id)
+        ? Math.max(conv.unreadCount || 0, 1)
+        : conv.unreadCount,
+    }))
+    .sort((a, b) => {
+      const aPinned = pinnedChatIds.has(a.user._id) ? 1 : 0;
+      const bPinned = pinnedChatIds.has(b.user._id) ? 1 : 0;
+      return bPinned - aPinned;
+    });
 
   // Filter groups by search query
   const filteredGroups = groups.filter((group) =>
@@ -108,6 +167,7 @@ function Sidebar({
     onSelectGroup?.(null);
     onSelectUser(user);
     setActiveDropdown(null);
+    clearForcedUnread(user._id);
   };
 
   const handleSelectGroup = (group) => {
@@ -224,6 +284,18 @@ function Sidebar({
               exit={{ opacity: 0, x: 10 }}
             >
               {/* Private Chats */}
+              {!searchQuery && archivedChatIds.size > 0 && (
+                <button
+                  onClick={() => setViewingArchived((v) => !v)}
+                  className="w-full flex items-center gap-2 px-3 py-2 text-[11px] font-bold text-primary-600 dark:text-primary-400 hover:bg-neutral-50 dark:hover:bg-neutral-700/30 rounded-xl transition-colors"
+                >
+                  <FaArchive className="w-3 h-3" />
+                  {viewingArchived
+                    ? "Back to chats"
+                    : `Archived (${archivedChatIds.size})`}
+                </button>
+              )}
+
               {filteredConversations.length === 0 &&
                 filteredUsers.length === 0 &&
                 searchQuery && (
@@ -242,7 +314,7 @@ function Sidebar({
                 <div className="pb-2">
                   {!searchQuery && (
                     <h2 className="px-3 pb-3 text-[10px] font-black text-neutral-400 dark:text-neutral-500 uppercase tracking-widest">
-                      Recent Chats
+                      {viewingArchived ? "Archived Chats" : "Recent Chats"}
                     </h2>
                   )}
 
@@ -295,6 +367,9 @@ function Sidebar({
                                     : "text-neutral-700 dark:text-neutral-200"
                                 }`}
                               >
+                                {pinnedChatIds.has(conversation.user._id) && (
+                                  <FaThumbtack className="inline w-2.5 h-2.5 mr-1.5 text-primary-500 opacity-70" />
+                                )}
                                 {conversation.user.username}
                               </h3>
                               <div className="flex flex-col items-end">
@@ -402,17 +477,21 @@ function Sidebar({
                                       onClick={(e) => {
                                         e.stopPropagation();
                                         setActiveDropdown(null);
-                                        // TODO: Implement archive functionality
-                                        import("react-hot-toast").then(
-                                          ({ default: toast }) => {
-                                            toast.success("Chat archived");
-                                          },
+                                        const nowArchived = toggleArchiveChat(
+                                          conversation.user._id,
+                                        );
+                                        toast.success(
+                                          nowArchived
+                                            ? "Chat archived"
+                                            : "Chat unarchived",
                                         );
                                       }}
                                       className="w-full flex items-center px-4 py-2.5 text-xs font-bold text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700 transition-colors"
                                     >
                                       <FaArchive className="w-3.5 h-3.5 mr-3 opacity-70" />
-                                      Archive chat
+                                      {archivedChatIds.has(conversation.user._id)
+                                        ? "Unarchive chat"
+                                        : "Archive chat"}
                                     </button>
 
                                     {/* Pin chat */}
@@ -420,17 +499,19 @@ function Sidebar({
                                       onClick={(e) => {
                                         e.stopPropagation();
                                         setActiveDropdown(null);
-                                        // TODO: Implement pin functionality
-                                        import("react-hot-toast").then(
-                                          ({ default: toast }) => {
-                                            toast.success("Chat pinned");
-                                          },
+                                        const nowPinned = togglePinChat(
+                                          conversation.user._id,
+                                        );
+                                        toast.success(
+                                          nowPinned ? "Chat pinned" : "Chat unpinned",
                                         );
                                       }}
                                       className="w-full flex items-center px-4 py-2.5 text-xs font-bold text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700 transition-colors"
                                     >
                                       <FaThumbtack className="w-3.5 h-3.5 mr-3 opacity-70" />
-                                      Pin chat
+                                      {pinnedChatIds.has(conversation.user._id)
+                                        ? "Unpin chat"
+                                        : "Pin chat"}
                                     </button>
 
                                     {/* Mark as unread */}
@@ -438,17 +519,25 @@ function Sidebar({
                                       onClick={(e) => {
                                         e.stopPropagation();
                                         setActiveDropdown(null);
-                                        // TODO: Implement mark as unread
-                                        import("react-hot-toast").then(
-                                          ({ default: toast }) => {
-                                            toast.success("Marked as unread");
-                                          },
+                                        const nowUnread = toggleMarkUnread(
+                                          conversation.user._id,
+                                        );
+                                        toast.success(
+                                          nowUnread
+                                            ? "Marked as unread"
+                                            : "Marked as read",
                                         );
                                       }}
                                       className="w-full flex items-center px-4 py-2.5 text-xs font-bold text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700 transition-colors"
                                     >
-                                      <FaEnvelope className="w-3.5 h-3.5 mr-3 opacity-70" />
-                                      Mark as unread
+                                      {forcedUnreadIds.has(conversation.user._id) ? (
+                                        <FaEnvelopeOpen className="w-3.5 h-3.5 mr-3 opacity-70" />
+                                      ) : (
+                                        <FaEnvelope className="w-3.5 h-3.5 mr-3 opacity-70" />
+                                      )}
+                                      {forcedUnreadIds.has(conversation.user._id)
+                                        ? "Mark as read"
+                                        : "Mark as unread"}
                                     </button>
 
                                     {/* Block/Unblock */}

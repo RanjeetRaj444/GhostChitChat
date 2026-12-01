@@ -4,6 +4,8 @@ import { auth } from "../middleware/auth.js";
 import upload from "../middleware/upload.js";
 import mongoose from "mongoose";
 import { deleteFromCloudinary } from "../utils/cloudinary.js";
+import { getExpiresAtForPrivateChat } from "../utils/expiry.js";
+import { extractMentions } from "../utils/mentions.js";
 
 const router = express.Router();
 
@@ -138,12 +140,16 @@ router.post("/", auth, async (req, res) => {
       return res.status(403).json({ message: "You have blocked this user" });
     }
 
+    const expiresAt = await getExpiresAtForPrivateChat(req.user._id, receiverId);
+    const mentions = extractMentions(content, [req.user, receiver]);
     const message = new Message({
       sender: req.user._id,
       receiver: receiverId,
       content,
       messageType: "text",
       replyTo: replyToId || null,
+      expiresAt,
+      mentions,
     });
 
     await message.save();
@@ -154,6 +160,7 @@ router.post("/", auth, async (req, res) => {
     });
     await message.populate("sender", "username avatar");
     await message.populate("receiver", "username avatar");
+    await message.populate("mentions", "username");
     if (replyToId) {
       await message.populate({
         path: "replyTo",
@@ -191,6 +198,7 @@ router.post("/image", auth, upload.single("image"), async (req, res) => {
       return res.status(403).json({ message: "You have blocked this user" });
     }
 
+    const expiresAt = await getExpiresAtForPrivateChat(req.user._id, receiverId);
     const message = new Message({
       sender: req.user._id,
       receiver: receiverId,
@@ -198,6 +206,7 @@ router.post("/image", auth, upload.single("image"), async (req, res) => {
       messageType: "image",
       imageUrl: imageUrl,
       replyTo: replyToId || null,
+      expiresAt,
     });
 
     await message.save();
@@ -246,6 +255,7 @@ router.post("/video", auth, upload.single("video"), async (req, res) => {
       return res.status(403).json({ message: "You have blocked this user" });
     }
 
+    const expiresAt = await getExpiresAtForPrivateChat(req.user._id, receiverId);
     const message = new Message({
       sender: req.user._id,
       receiver: receiverId,
@@ -253,6 +263,7 @@ router.post("/video", auth, upload.single("video"), async (req, res) => {
       messageType: "video",
       videoUrl: videoUrl,
       replyTo: replyToId || null,
+      expiresAt,
     });
 
     await message.save();
@@ -300,6 +311,7 @@ router.post("/audio", auth, upload.single("audio"), async (req, res) => {
       return res.status(403).json({ message: "You have blocked this user" });
     }
 
+    const expiresAt = await getExpiresAtForPrivateChat(req.user._id, receiverId);
     const message = new Message({
       sender: req.user._id,
       receiver: receiverId,
@@ -307,6 +319,7 @@ router.post("/audio", auth, upload.single("audio"), async (req, res) => {
       messageType: "audio",
       audioUrl: audioUrl,
       replyTo: replyToId || null,
+      expiresAt,
     });
 
     await message.save();
@@ -354,6 +367,7 @@ router.post("/file", auth, upload.single("file"), async (req, res) => {
       return res.status(403).json({ message: "You have blocked this user" });
     }
 
+    const expiresAt = await getExpiresAtForPrivateChat(req.user._id, receiverId);
     const message = new Message({
       sender: req.user._id,
       receiver: receiverId,
@@ -362,6 +376,7 @@ router.post("/file", auth, upload.single("file"), async (req, res) => {
       fileUrl: fileUrl,
       fileName: fileName,
       replyTo: replyToId || null,
+      expiresAt,
     });
 
     await message.save();
@@ -383,33 +398,6 @@ router.post("/file", auth, upload.single("file"), async (req, res) => {
     res.status(201).json(message);
   } catch (error) {
     console.error("Send file message error:", error);
-    res.status(500).json({ message: "Server error" });
-  }
-});
-
-// Get messages for a conversation
-router.get("/:userId", auth, async (req, res) => {
-  try {
-    const { userId } = req.params;
-    const currentUserId = req.user._id;
-    const page = parseInt(req.query.page) || 0;
-    const limit = parseInt(req.query.limit) || 50;
-    const skip = page * limit;
-    const messages = await Message.getConversation(
-      currentUserId,
-      userId,
-      limit,
-      skip,
-    );
-
-    await Message.updateMany(
-      { sender: userId, receiver: currentUserId, isRead: false },
-      { isRead: true, readAt: Date.now() },
-    );
-
-    res.json(messages.reverse());
-  } catch (error) {
-    console.error("Get conversation error:", error);
     res.status(500).json({ message: "Server error" });
   }
 });
@@ -450,6 +438,56 @@ router.get("/starred/all", auth, async (req, res) => {
   }
 });
 
+// Get messages for a conversation
+router.get("/:userId", auth, async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const currentUserId = req.user._id;
+    const page = parseInt(req.query.page) || 0;
+    const limit = parseInt(req.query.limit) || 50;
+    const skip = page * limit;
+    const messages = await Message.getConversation(
+      currentUserId,
+      userId,
+      limit,
+      skip,
+    );
+
+    // Only mark incoming messages as read if the current user (the reader)
+    // has read receipts enabled; otherwise the sender should never learn
+    // these were read.
+    if (req.user.readReceiptsEnabled !== false) {
+      await Message.updateMany(
+        { sender: userId, receiver: currentUserId, isRead: false },
+        { isRead: true, readAt: Date.now() },
+      );
+    }
+
+    // Mask the read status of messages WE sent if the other participant
+    // has disabled read receipts, so our UI never shows "Read" for them.
+    const otherUser = await mongoose
+      .model("ChatUser")
+      .findById(userId)
+      .select("readReceiptsEnabled");
+    const maskReadStatus = otherUser?.readReceiptsEnabled === false;
+
+    const result = messages.map((msg) => {
+      if (
+        maskReadStatus &&
+        msg.sender?._id?.toString() === currentUserId.toString()
+      ) {
+        return { ...msg.toObject(), isRead: false, readAt: null };
+      }
+      return msg;
+    });
+
+    res.json(result.reverse());
+  } catch (error) {
+    console.error("Get conversation error:", error);
+    res.status(500).json({ message: "Server error" });
+  }
+});
+
 // Mark messages as read
 router.put("/read/:userId", auth, async (req, res) => {
   try {
@@ -460,7 +498,7 @@ router.put("/read/:userId", auth, async (req, res) => {
       { isRead: true, readAt: Date.now() },
     );
 
-    res.json({ updated: result.nModified });
+    res.json({ updated: result.modifiedCount });
   } catch (error) {
     console.error("Mark messages as read error:", error);
     res.status(500).json({ message: "Server error" });
@@ -618,13 +656,20 @@ router.put("/:messageId/edit", auth, async (req, res) => {
       });
     }
 
+    const otherUser = await mongoose
+      .model("ChatUser")
+      .findById(message.receiver)
+      .select("username");
+
     message.content = content.trim();
     message.isEdited = true;
     message.editedAt = new Date();
+    message.mentions = extractMentions(message.content, [req.user, otherUser]);
 
     await message.save();
     await message.populate("sender", "username avatar");
     await message.populate("receiver", "username avatar");
+    await message.populate("mentions", "username");
 
     res.json(message);
   } catch (error) {
@@ -687,33 +732,55 @@ router.post("/:messageId/pin", auth, async (req, res) => {
   }
 });
 
-// Forward a message to another user
+// Forward a message to another user or into a group
 router.post("/:messageId/forward", auth, async (req, res) => {
   try {
     const { messageId } = req.params;
-    const { targetUserId } = req.body;
+    const { targetUserId, targetGroupId } = req.body;
 
     const originalMessage = await Message.findById(messageId);
     if (!originalMessage) {
       return res.status(404).json({ message: "Message not found" });
     }
 
-    const forwardedMessage = new Message({
-      sender: req.user._id,
-      receiver: targetUserId,
-      content: originalMessage.content,
-      messageType: originalMessage.messageType,
-      imageUrl: originalMessage.imageUrl,
-      videoUrl: originalMessage.videoUrl,
-      audioUrl: originalMessage.audioUrl,
-      fileUrl: originalMessage.fileUrl,
-      fileName: originalMessage.fileName,
-      isForwarded: true,
-    });
+    let forwardedMessage;
 
-    await forwardedMessage.save();
-    await forwardedMessage.populate("sender", "username avatar");
-    await forwardedMessage.populate("receiver", "username avatar");
+    if (targetGroupId) {
+      const GroupMessage = (await import("../models/GroupMessage.js")).default;
+      forwardedMessage = new GroupMessage({
+        group: targetGroupId,
+        sender: req.user._id,
+        content: originalMessage.content,
+        messageType: originalMessage.messageType,
+        imageUrl: originalMessage.imageUrl,
+        videoUrl: originalMessage.videoUrl,
+        audioUrl: originalMessage.audioUrl,
+        fileUrl: originalMessage.fileUrl,
+        fileName: originalMessage.fileName,
+        isForwarded: true,
+        readBy: [{ user: req.user._id, readAt: new Date() }],
+      });
+      await forwardedMessage.save();
+      await forwardedMessage.populate("sender", "username avatar");
+    } else if (targetUserId) {
+      forwardedMessage = new Message({
+        sender: req.user._id,
+        receiver: targetUserId,
+        content: originalMessage.content,
+        messageType: originalMessage.messageType,
+        imageUrl: originalMessage.imageUrl,
+        videoUrl: originalMessage.videoUrl,
+        audioUrl: originalMessage.audioUrl,
+        fileUrl: originalMessage.fileUrl,
+        fileName: originalMessage.fileName,
+        isForwarded: true,
+      });
+      await forwardedMessage.save();
+      await forwardedMessage.populate("sender", "username avatar");
+      await forwardedMessage.populate("receiver", "username avatar");
+    } else {
+      return res.status(400).json({ message: "Invalid target" });
+    }
 
     res.status(201).json(forwardedMessage);
   } catch (error) {

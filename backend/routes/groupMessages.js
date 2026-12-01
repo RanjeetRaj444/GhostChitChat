@@ -4,6 +4,9 @@ import Group from "../models/Group.js";
 import { auth } from "../middleware/auth.js";
 import upload from "../middleware/upload.js";
 import { deleteFromCloudinary } from "../utils/cloudinary.js";
+import { getExpiresAtForGroupChat } from "../utils/expiry.js";
+import { extractMentions } from "../utils/mentions.js";
+import User from "../models/User.js";
 
 const router = express.Router();
 // ... (keep routes until delete-for-everyone)
@@ -87,6 +90,11 @@ router.post("/", auth, async (req, res) => {
       return res.status(403).json({ message: "Not a member of this group" });
     }
 
+    const expiresAt = await getExpiresAtForGroupChat(groupId);
+    const members = await User.find({ _id: { $in: group.members } }).select(
+      "username",
+    );
+    const mentions = extractMentions(content, members);
     const message = new GroupMessage({
       group: groupId,
       sender: req.user._id,
@@ -94,10 +102,13 @@ router.post("/", auth, async (req, res) => {
       messageType: "text",
       replyTo: replyToId || null,
       readBy: [{ user: req.user._id, readAt: new Date() }],
+      expiresAt,
+      mentions,
     });
 
     await message.save();
     await message.populate("sender", "username avatar");
+    await message.populate("mentions", "username");
     if (replyToId) {
       await message.populate({
         path: "replyTo",
@@ -142,6 +153,7 @@ router.post("/image", auth, upload.single("image"), async (req, res) => {
 
     const imageUrl = req.file.path;
 
+    const expiresAt = await getExpiresAtForGroupChat(groupId);
     const message = new GroupMessage({
       group: groupId,
       sender: req.user._id,
@@ -150,6 +162,7 @@ router.post("/image", auth, upload.single("image"), async (req, res) => {
       imageUrl: imageUrl,
       replyTo: replyToId || null,
       readBy: [{ user: req.user._id, readAt: new Date() }],
+      expiresAt,
     });
 
     await message.save();
@@ -199,6 +212,7 @@ router.post("/video", auth, upload.single("video"), async (req, res) => {
 
     const videoUrl = req.file.path;
 
+    const expiresAt = await getExpiresAtForGroupChat(groupId);
     const message = new GroupMessage({
       group: groupId,
       sender: req.user._id,
@@ -207,6 +221,7 @@ router.post("/video", auth, upload.single("video"), async (req, res) => {
       videoUrl: videoUrl,
       replyTo: replyToId || null,
       readBy: [{ user: req.user._id, readAt: new Date() }],
+      expiresAt,
     });
 
     await message.save();
@@ -252,6 +267,7 @@ router.post("/audio", auth, upload.single("audio"), async (req, res) => {
 
     const audioUrl = req.file.path;
 
+    const expiresAt = await getExpiresAtForGroupChat(groupId);
     const message = new GroupMessage({
       group: groupId,
       sender: req.user._id,
@@ -260,6 +276,7 @@ router.post("/audio", auth, upload.single("audio"), async (req, res) => {
       audioUrl: audioUrl,
       replyTo: replyToId || null,
       readBy: [{ user: req.user._id, readAt: new Date() }],
+      expiresAt,
     });
 
     await message.save();
@@ -305,6 +322,7 @@ router.post("/file", auth, upload.single("file"), async (req, res) => {
     const fileUrl = req.file.path;
     const fileName = req.file.originalname;
 
+    const expiresAt = await getExpiresAtForGroupChat(groupId);
     const message = new GroupMessage({
       group: groupId,
       sender: req.user._id,
@@ -314,6 +332,7 @@ router.post("/file", auth, upload.single("file"), async (req, res) => {
       fileName: fileName,
       replyTo: replyToId || null,
       readBy: [{ user: req.user._id, readAt: new Date() }],
+      expiresAt,
     });
 
     await message.save();
@@ -582,12 +601,19 @@ router.put("/:messageId/edit", auth, async (req, res) => {
       });
     }
 
+    const group = await Group.findById(message.group);
+    const members = await User.find({
+      _id: { $in: group?.members || [] },
+    }).select("username");
+
     message.content = content.trim();
     message.isEdited = true;
     message.editedAt = new Date();
+    message.mentions = extractMentions(message.content, members);
 
     await message.save();
     await message.populate("sender", "username avatar");
+    await message.populate("mentions", "username");
 
     res.json(message);
   } catch (error) {

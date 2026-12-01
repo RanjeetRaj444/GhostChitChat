@@ -46,6 +46,20 @@ export const useGroupChat = () => {
     }
   }, [api, currentUser]);
 
+  const fetchGroupDetails = useCallback(
+    async (groupId) => {
+      if (!api) return null;
+      try {
+        const res = await api.get(`/groups/${groupId}`);
+        return res.data;
+      } catch (err) {
+        console.error("Failed to fetch group details:", err);
+        return null;
+      }
+    },
+    [api],
+  );
+
   // Initialize groups and join rooms
   useEffect(() => {
     if (!socket || !currentUser || hasInitializedRef.current) return;
@@ -80,7 +94,16 @@ export const useGroupChat = () => {
     setLoading(true);
     try {
       const res = await api.get(`/group-messages/${groupId}`);
-      setGroupMessages(res.data);
+      setGroupMessages(
+        res.data.map((msg) => ({
+          ...msg,
+          isRead: (msg.readBy || []).some((r) => {
+            const readerId = r.user?._id || r.user;
+            const senderId = msg.sender?._id || msg.sender;
+            return readerId !== senderId;
+          }),
+        })),
+      );
       await api.put(`/group-messages/read/${groupId}`);
       markGroupRead(groupId);
 
@@ -108,9 +131,7 @@ export const useGroupChat = () => {
         messageId,
       } = data;
 
-      if (senderId === currentUser._id) {
-        return;
-      }
+      const isOwnMessage = senderId === currentUser._id;
 
       setGroups((prev) => {
         const idx = prev.findIndex((g) => g._id === groupId);
@@ -138,7 +159,12 @@ export const useGroupChat = () => {
             sender: { _id: senderId, ...senderProfile },
           },
           lastActivity: timestamp,
-          unreadCount: isSelected ? 0 : (updated[idx].unreadCount || 0) + 1,
+          unreadCount:
+            isSelected || isOwnMessage
+              ? isSelected
+                ? 0
+                : updated[idx].unreadCount || 0
+              : (updated[idx].unreadCount || 0) + 1,
         };
 
         const [group] = updated.splice(idx, 1);
@@ -177,6 +203,29 @@ export const useGroupChat = () => {
         });
 
         markGroupRead(groupId);
+      }
+    };
+
+    // Handle read-receipt updates
+    const handleReadUpdate = ({ groupId, userId }) => {
+      if (selectedGroupRef.current?._id === groupId) {
+        setGroupMessages((prev) =>
+          prev.map((msg) => {
+            const senderId = msg.sender?._id || msg.sender;
+            if (senderId !== currentUser._id) return msg;
+            const readBy = msg.readBy || [];
+            const alreadyRead = readBy.some(
+              (r) => (r.user?._id || r.user) === userId,
+            );
+            return {
+              ...msg,
+              isRead: true,
+              readBy: alreadyRead
+                ? readBy
+                : [...readBy, { user: userId, readAt: new Date().toISOString() }],
+            };
+          }),
+        );
       }
     };
 
@@ -244,12 +293,14 @@ export const useGroupChat = () => {
     };
 
     socket.on("group_message", handleGroupMessage);
+    socket.on("group_messages_read", handleReadUpdate);
     socket.on("group_message_reaction_update", handleReactionUpdate);
     socket.on("group_message_deleted_update", handleDeleteUpdate);
     socket.on("group_message_edited_update", handleEditUpdate);
 
     return () => {
       socket.off("group_message", handleGroupMessage);
+      socket.off("group_messages_read", handleReadUpdate);
       socket.off("group_message_reaction_update", handleReactionUpdate);
       socket.off("group_message_deleted_update", handleDeleteUpdate);
       socket.off("group_message_edited_update", handleEditUpdate);
@@ -818,6 +869,50 @@ export const useGroupChat = () => {
     }
   };
 
+  const promoteMember = async (groupId, userId) => {
+    if (!api) return false;
+
+    try {
+      const res = await api.post(`/groups/${groupId}/promote/${userId}`);
+
+      setGroups((prev) =>
+        prev.map((g) => (g._id === groupId ? { ...g, admins: res.data.admins } : g)),
+      );
+      if (selectedGroup?._id === groupId) {
+        setSelectedGroup((prev) => ({ ...prev, admins: res.data.admins }));
+      }
+
+      toast.success("Member promoted to admin");
+      return true;
+    } catch (err) {
+      console.error("Promote member error:", err);
+      toast.error(err.response?.data?.message || "Failed to promote member");
+      return false;
+    }
+  };
+
+  const demoteMember = async (groupId, userId) => {
+    if (!api) return false;
+
+    try {
+      const res = await api.post(`/groups/${groupId}/demote/${userId}`);
+
+      setGroups((prev) =>
+        prev.map((g) => (g._id === groupId ? { ...g, admins: res.data.admins } : g)),
+      );
+      if (selectedGroup?._id === groupId) {
+        setSelectedGroup((prev) => ({ ...prev, admins: res.data.admins }));
+      }
+
+      toast.success("Admin demoted to member");
+      return true;
+    } catch (err) {
+      console.error("Demote member error:", err);
+      toast.error(err.response?.data?.message || "Failed to demote member");
+      return false;
+    }
+  };
+
   // Leave group
   const leaveGroup = async (groupId) => {
     if (!api) return false;
@@ -884,6 +979,60 @@ export const useGroupChat = () => {
     } catch (err) {
       console.error("Update group error:", err);
       toast.error(err.response?.data?.message || "Failed to update group");
+      return false;
+    }
+  };
+
+  const getGroupDisappearingDuration = async (groupId) => {
+    try {
+      const res = await api.get(`/chat-settings/group/${groupId}`);
+      return res.data.disappearingDuration;
+    } catch (err) {
+      console.error("Get group disappearing duration error:", err);
+      return "off";
+    }
+  };
+
+  const setGroupDisappearingDuration = async (groupId, duration) => {
+    try {
+      const res = await api.put(`/chat-settings/group/${groupId}`, {
+        disappearingDuration: duration,
+      });
+      toast.success(
+        duration === "off"
+          ? "Disappearing messages turned off"
+          : "Disappearing messages updated",
+      );
+      return res.data.disappearingDuration;
+    } catch (err) {
+      console.error("Set group disappearing duration error:", err);
+      toast.error("Failed to update disappearing messages");
+      return null;
+    }
+  };
+
+  const uploadGroupAvatar = async (groupId, file) => {
+    if (!api) return false;
+
+    try {
+      const formData = new FormData();
+      formData.append("avatar", file);
+      const res = await api.post(`/groups/${groupId}/avatar`, formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+
+      setGroups((prev) =>
+        prev.map((g) => (g._id === groupId ? { ...g, ...res.data } : g)),
+      );
+      if (selectedGroup?._id === groupId) {
+        setSelectedGroup((prev) => ({ ...prev, ...res.data }));
+      }
+
+      toast.success("Group photo updated!");
+      return true;
+    } catch (err) {
+      console.error("Upload group avatar error:", err);
+      toast.error(err.response?.data?.message || "Failed to update group photo");
       return false;
     }
   };
@@ -1053,9 +1202,15 @@ export const useGroupChat = () => {
     createGroup,
     addMembers,
     removeMember,
+    promoteMember,
+    demoteMember,
+    fetchGroupDetails,
     leaveGroup,
     deleteGroup,
     updateGroup,
+    uploadGroupAvatar,
+    getGroupDisappearingDuration,
+    setGroupDisappearingDuration,
     refreshGroups: fetchGroups,
     setGroups,
     clearGroupChat,

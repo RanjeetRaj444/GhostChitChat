@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import EmojiPicker from "emoji-picker-react";
 import {
   FaReply,
   FaSmile,
@@ -40,6 +41,7 @@ function MessageActions({
 }) {
   const [showMenu, setShowMenu] = useState(false);
   const [showReactions, setShowReactions] = useState(false);
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [menuPlacement, setMenuPlacement] = useState("bottom"); // 'top' or 'bottom'
   const menuRef = useRef(null);
 
@@ -53,6 +55,7 @@ function MessageActions({
       if (menuRef.current && !menuRef.current.contains(event.target)) {
         setShowMenu(false);
         setShowReactions(false);
+        setShowEmojiPicker(false);
       }
     };
 
@@ -180,28 +183,56 @@ function MessageActions({
               menuPlacement === "top" ? "bottom-full mb-3" : "top-full mt-3"
             } w-64 bg-neutral-900 text-white rounded-2xl shadow-2xl border border-white/10 overflow-hidden z-50 p-1.5 flex flex-col max-h-[85vh]`}
           >
-            {/* Reactions Bar - Top Part of Menu */}
-            <div className="flex items-center justify-between px-2 py-2 mb-1 border-b border-white/10">
-              <div className="flex items-center gap-1">
-                {QUICK_REACTIONS.map((emoji) => (
+            {showEmojiPicker ? (
+              <div className="flex flex-col">
+                <div className="flex items-center justify-between px-2 py-1.5 mb-1 border-b border-white/10">
                   <button
-                    key={emoji}
-                    onClick={() => handleReaction(emoji)}
-                    className={`w-8 h-8 flex items-center justify-center rounded-lg transition-all hover:bg-white/10 text-lg hover:scale-110 ${
-                      hasUserReacted(emoji) ? "bg-white/20 !scale-110" : ""
-                    }`}
+                    onClick={() => setShowEmojiPicker(false)}
+                    className="flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-white/10 transition-colors text-sm font-medium text-white/70 hover:text-white"
                   >
-                    {emoji}
+                    ← Back
                   </button>
-                ))}
+                </div>
+                <EmojiPicker
+                  onEmojiClick={(emojiObject) => {
+                    handleReaction(emojiObject.emoji);
+                    setShowEmojiPicker(false);
+                  }}
+                  theme="dark"
+                  width="100%"
+                  height={320}
+                  previewConfig={{ showPreview: false }}
+                  searchDisabled
+                  skinTonesDisabled
+                />
               </div>
-              <button className="w-8 h-8 flex items-center justify-center rounded-full bg-white/10 hover:bg-white/20 transition-colors">
-                <FaPlus className="w-3 h-3 text-white/70" />
-              </button>
-            </div>
+            ) : (
+              <>
+                {/* Reactions Bar - Top Part of Menu */}
+                <div className="flex items-center justify-between px-2 py-2 mb-1 border-b border-white/10">
+                  <div className="flex items-center gap-1">
+                    {QUICK_REACTIONS.map((emoji) => (
+                      <button
+                        key={emoji}
+                        onClick={() => handleReaction(emoji)}
+                        className={`w-8 h-8 flex items-center justify-center rounded-lg transition-all hover:bg-white/10 text-lg hover:scale-110 ${
+                          hasUserReacted(emoji) ? "bg-white/20 !scale-110" : ""
+                        }`}
+                      >
+                        {emoji}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    onClick={() => setShowEmojiPicker(true)}
+                    className="w-8 h-8 flex items-center justify-center rounded-full bg-white/10 hover:bg-white/20 transition-colors"
+                  >
+                    <FaPlus className="w-3 h-3 text-white/70" />
+                  </button>
+                </div>
 
-            {/* Menu Items - Scrollable if needed */}
-            <div className="space-y-0.5 overflow-y-auto custom-scrollbar pr-0.5">
+                {/* Menu Items - Scrollable if needed */}
+                <div className="space-y-0.5 overflow-y-auto custom-scrollbar pr-0.5">
               <button
                 onClick={() => {
                   onInfo?.(message);
@@ -320,7 +351,9 @@ function MessageActions({
                   <span>Delete for everyone</span>
                 </button>
               )}
-            </div>
+                </div>
+              </>
+            )}
           </motion.div>
         )}
       </AnimatePresence>

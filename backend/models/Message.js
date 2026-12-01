@@ -1,4 +1,6 @@
 import mongoose from "mongoose";
+import { encryptedContentPlugin } from "../utils/encryptedContentPlugin.js";
+import { decryptText, isEncrypted } from "../utils/encryption.js";
 
 const messageSchema = new mongoose.Schema(
   {
@@ -21,6 +23,11 @@ const messageSchema = new mongoose.Schema(
       type: String,
       enum: ["text", "image", "video", "audio", "file"],
       default: "text",
+    },
+    expiresAt: {
+      type: Date,
+      default: null,
+      index: { expires: 0 },
     },
     imageUrl: {
       type: String,
@@ -48,6 +55,12 @@ const messageSchema = new mongoose.Schema(
       ref: "ChatMessage",
       default: null,
     },
+    mentions: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "ChatUser",
+      },
+    ],
     // Reactions - array of user reactions
     reactions: [
       {
@@ -125,6 +138,8 @@ const messageSchema = new mongoose.Schema(
 messageSchema.index({ sender: 1, receiver: 1 });
 messageSchema.index({ createdAt: -1 });
 
+messageSchema.plugin(encryptedContentPlugin);
+
 messageSchema.statics.getConversation = async function (
   userId1,
   userId2,
@@ -149,7 +164,8 @@ messageSchema.statics.getConversation = async function (
         "content sender messageType imageUrl videoUrl audioUrl fileUrl fileName",
       populate: { path: "sender", select: "username avatar" },
     })
-    .populate("reactions.user", "username avatar");
+    .populate("reactions.user", "username avatar")
+    .populate("mentions", "username");
 };
 
 messageSchema.statics.getUserConversations = async function (userId) {
@@ -295,9 +311,25 @@ messageSchema.statics.getUserConversations = async function (userId) {
     },
   ]);
 
+  // Aggregation pipelines bypass Mongoose document middleware, so the
+  // encryptedContentPlugin's post-find decrypt hook never runs here.
+  // Decrypt the raw lastMessage.content manually before returning.
+  conversations.forEach((conv) => {
+    if (conv.lastMessage && isEncrypted(conv.lastMessage.content)) {
+      try {
+        conv.lastMessage.content = decryptText(conv.lastMessage.content);
+      } catch (error) {
+        console.error("Failed to decrypt conversation preview:", error);
+      }
+    }
+  });
+
   return conversations;
 };
 
+// Note: this regex match runs against the stored (encrypted) content, so it
+// will not match encrypted messages. Not currently called from the frontend
+// (client-side search filters already-decrypted loaded messages instead).
 messageSchema.statics.searchMessages = async function (
   userId,
   query,

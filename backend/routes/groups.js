@@ -3,6 +3,7 @@ import Group from "../models/Group.js";
 import GroupMessage from "../models/GroupMessage.js"; // Import GroupMessage
 import { auth } from "../middleware/auth.js";
 import { deleteFromCloudinary } from "../utils/cloudinary.js"; // Import
+import { avatarUpload } from "../middleware/upload.js";
 
 const router = express.Router();
 
@@ -156,6 +157,46 @@ router.put("/:groupId", auth, async (req, res) => {
     res.status(500).json({ message: "Server error" });
   }
 });
+
+router.post(
+  "/:groupId/avatar",
+  auth,
+  avatarUpload.single("avatar"),
+  async (req, res) => {
+    try {
+      if (!req.file) {
+        return res.status(400).json({ message: "No file uploaded" });
+      }
+
+      const group = await Group.findById(req.params.groupId);
+      if (!group) {
+        return res.status(404).json({ message: "Group not found" });
+      }
+
+      const isAdmin = group.admins.some(
+        (a) => a.toString() === req.user._id.toString(),
+      );
+      if (!isAdmin) {
+        return res
+          .status(403)
+          .json({ message: "Only admins can update the group avatar" });
+      }
+
+      if (group.avatar && !group.avatar.includes("ui-avatars.com")) {
+        await deleteFromCloudinary(group.avatar);
+      }
+      group.avatar = req.file.path;
+      await group.save();
+      await group.populate("members", "username avatar isOnline");
+      await group.populate("admins", "username avatar");
+
+      res.json(group);
+    } catch (error) {
+      console.error("Upload group avatar error:", error);
+      res.status(500).json({ message: "Server error" });
+    }
+  },
+);
 
 // Add members to group
 router.post("/:groupId/members", auth, async (req, res) => {

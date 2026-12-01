@@ -1,10 +1,13 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { GoogleLogin } from "@react-oauth/google";
 import { useAuth } from "../contexts/AuthContext";
 import { useTheme } from "../contexts/ThemeContext";
 import { FaMoon, FaSun, FaEnvelope, FaLock } from "react-icons/fa";
 
 import toast from "react-hot-toast";
+
+const GOOGLE_LOGIN_ENABLED = !!import.meta.env.VITE_GOOGLE_CLIENT_ID;
 
 function LoginPage() {
   const [formData, setFormData] = useState({
@@ -14,9 +17,21 @@ function LoginPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const { login } = useAuth();
+  const { login, loginWithGoogle } = useAuth();
   const { darkMode, toggleTheme } = useTheme();
   const navigate = useNavigate();
+
+  const handleGoogleSuccess = async (credentialResponse) => {
+    setError("");
+    const result = await loginWithGoogle(credentialResponse.credential);
+    if (result.success) {
+      toast.success("Welcome back!");
+      navigate("/");
+    } else {
+      setError(result.error);
+      toast.error(result.error);
+    }
+  };
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -143,6 +158,27 @@ function LoginPage() {
               )}
             </button>
           </div>
+
+          {GOOGLE_LOGIN_ENABLED && (
+            <>
+              <div className="relative flex items-center py-1">
+                <div className="flex-grow border-t border-neutral-200 dark:border-neutral-700"></div>
+                <span className="mx-3 text-xs font-medium text-neutral-400">
+                  OR
+                </span>
+                <div className="flex-grow border-t border-neutral-200 dark:border-neutral-700"></div>
+              </div>
+
+              <div className="flex justify-center">
+                <GoogleLogin
+                  onSuccess={handleGoogleSuccess}
+                  onError={() => toast.error("Google sign-in failed")}
+                  theme={darkMode ? "filled_black" : "outline"}
+                  width="320"
+                />
+              </div>
+            </>
+          )}
 
           <div className="text-sm text-center">
             <span className="text-neutral-600 dark:text-neutral-400">

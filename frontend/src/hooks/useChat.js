@@ -177,6 +177,14 @@ export const useChat = () => {
       }
     };
 
+    const handleDeliveredUpdate = ({ messageId, delivered }) => {
+      setMessages((prev) =>
+        prev.map((msg) =>
+          msg._id === messageId ? { ...msg, delivered: !!delivered } : msg,
+        ),
+      );
+    };
+
     const handleReadUpdate = ({ by }) => {
       if (selectedUserRef.current?._id === by) {
         setMessages((prev) =>
@@ -257,6 +265,7 @@ export const useChat = () => {
     };
 
     socket.on("private_message", handleIncomingMessage);
+    socket.on("message_delivered", handleDeliveredUpdate);
     socket.on("messages_read_update", handleReadUpdate);
     socket.on("message_reaction_update", handleReactionUpdate);
     socket.on("message_deleted_update", handleDeleteUpdate);
@@ -264,6 +273,7 @@ export const useChat = () => {
 
     return () => {
       socket.off("private_message", handleIncomingMessage);
+      socket.off("message_delivered", handleDeliveredUpdate);
       socket.off("messages_read_update", handleReadUpdate);
       socket.off("message_reaction_update", handleReactionUpdate);
       socket.off("message_deleted_update", handleDeleteUpdate);
@@ -875,6 +885,46 @@ export const useChat = () => {
     }
   };
 
+  const reportUser = async (userId, reason) => {
+    try {
+      await api.post(`/users/report/${userId}`, { reason });
+      toast.success("Report submitted");
+      return true;
+    } catch (err) {
+      console.error("Report user error:", err);
+      toast.error(err.response?.data?.message || "Failed to submit report");
+      return false;
+    }
+  };
+
+  const getDisappearingDuration = async (userId) => {
+    try {
+      const res = await api.get(`/chat-settings/private/${userId}`);
+      return res.data.disappearingDuration;
+    } catch (err) {
+      console.error("Get disappearing duration error:", err);
+      return "off";
+    }
+  };
+
+  const setDisappearingDuration = async (userId, duration) => {
+    try {
+      const res = await api.put(`/chat-settings/private/${userId}`, {
+        disappearingDuration: duration,
+      });
+      toast.success(
+        duration === "off"
+          ? "Disappearing messages turned off"
+          : "Disappearing messages updated",
+      );
+      return res.data.disappearingDuration;
+    } catch (err) {
+      console.error("Set disappearing duration error:", err);
+      toast.error("Failed to update disappearing messages");
+      return null;
+    }
+  };
+
   const toggleFavorite = async (userId) => {
     try {
       const res = await api.post(`/users/favorite/${userId}`, { type: "user" });
@@ -1015,6 +1065,9 @@ export const useChat = () => {
     toggleStar,
     togglePin,
     forwardMessage,
+    reportUser,
+    getDisappearingDuration,
+    setDisappearingDuration,
     sendVideo,
     sendAudio,
     sendFile,

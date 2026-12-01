@@ -4,8 +4,18 @@ import Message from "../models/Message.js";
 import Report from "../models/Report.js";
 import { auth } from "../middleware/auth.js";
 import { deleteFromCloudinary } from "../utils/cloudinary.js"; // Import
+import { avatarUpload } from "../middleware/upload.js";
 
 const router = express.Router();
+
+const canSeeLastSeen = (viewerId, targetUser) => {
+  if (targetUser.lastSeenVisibility === "everyone") return true;
+  if (targetUser.lastSeenVisibility === "nobody") return false;
+  // "contacts"
+  return (targetUser.contacts || []).some(
+    (id) => id.toString() === viewerId.toString(),
+  );
+};
 
 router.get("/", auth, async (req, res) => {
   try {
@@ -13,7 +23,15 @@ router.get("/", auth, async (req, res) => {
       .select("-password")
       .sort({ username: 1 });
 
-    res.json(users);
+    const sanitized = users.map((u) => {
+      const obj = u.toJSON();
+      if (!canSeeLastSeen(req.user._id, u)) {
+        obj.lastSeen = null;
+      }
+      return obj;
+    });
+
+    res.json(sanitized);
   } catch (error) {
     console.error("Get users error:", error);
     res.status(500).json({ message: "Server error" });
@@ -72,6 +90,57 @@ router.put("/profile", auth, async (req, res) => {
     res.status(500).json({ message: "Server error" });
   }
 });
+
+router.put("/privacy", auth, async (req, res) => {
+  try {
+    const { lastSeenVisibility, readReceiptsEnabled } = req.body;
+    const user = req.user;
+
+    if (lastSeenVisibility !== undefined) {
+      if (!["everyone", "contacts", "nobody"].includes(lastSeenVisibility)) {
+        return res
+          .status(400)
+          .json({ message: "Invalid lastSeenVisibility value" });
+      }
+      user.lastSeenVisibility = lastSeenVisibility;
+    }
+
+    if (readReceiptsEnabled !== undefined) {
+      user.readReceiptsEnabled = !!readReceiptsEnabled;
+    }
+
+    await user.save();
+    res.json(user);
+  } catch (error) {
+    console.error("Update privacy settings error:", error);
+    res.status(500).json({ message: "Server error" });
+  }
+});
+
+router.post(
+  "/avatar",
+  auth,
+  avatarUpload.single("avatar"),
+  async (req, res) => {
+    try {
+      if (!req.file) {
+        return res.status(400).json({ message: "No file uploaded" });
+      }
+
+      const user = req.user;
+      if (user.avatar && !user.avatar.includes("ui-avatars.com")) {
+        await deleteFromCloudinary(user.avatar);
+      }
+      user.avatar = req.file.path;
+      await user.save();
+
+      res.json(user);
+    } catch (error) {
+      console.error("Upload avatar error:", error);
+      res.status(500).json({ message: "Server error" });
+    }
+  },
+);
 
 // Add user to contacts
 router.post("/contacts/:id", auth, async (req, res) => {

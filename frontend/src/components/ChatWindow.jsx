@@ -10,6 +10,8 @@ import {
   FaVideo,
   FaFile,
   FaThumbtack,
+  FaCheck,
+  FaShare,
 } from "react-icons/fa";
 import MessageActions from "./MessageActions";
 import ReplyPreview from "./ReplyPreview";
@@ -218,23 +220,56 @@ function ChatWindow({
     return Object.values(grouped);
   };
 
-  const highlightText = (text, query) => {
-    if (!query || typeof text !== "string") return text;
-    const parts = text.split(new RegExp(`(${query})`, "gi"));
+  const highlightText = (text, query, mentions = []) => {
+    if (typeof text !== "string") return text;
+
+    const mentionUsernames = mentions
+      .map((m) => m.username)
+      .filter(Boolean);
+
+    const patterns = [];
+    if (mentionUsernames.length > 0) {
+      patterns.push(
+        `@(?:${mentionUsernames.map((u) => u.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})\\b`,
+      );
+    }
+    if (query) {
+      patterns.push(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    }
+
+    if (patterns.length === 0) return text;
+
+    const parts = text.split(new RegExp(`(${patterns.join("|")})`, "gi"));
+    const mentionSet = new Set(mentionUsernames.map((u) => u.toLowerCase()));
+
     return (
       <>
-        {parts.map((part, i) =>
-          part.toLowerCase() === query.toLowerCase() ? (
-            <mark
-              key={i}
-              className="bg-yellow-200 dark:bg-yellow-800/60 rounded-sm text-inherit px-0.5"
-            >
-              {part}
-            </mark>
-          ) : (
-            part
-          ),
-        )}
+        {parts.map((part, i) => {
+          if (
+            part.startsWith("@") &&
+            mentionSet.has(part.slice(1).toLowerCase())
+          ) {
+            return (
+              <span
+                key={i}
+                className="font-bold text-primary-600 dark:text-primary-400 bg-primary-50 dark:bg-primary-900/30 rounded px-1"
+              >
+                {part}
+              </span>
+            );
+          }
+          if (query && part.toLowerCase() === query.toLowerCase()) {
+            return (
+              <mark
+                key={i}
+                className="bg-yellow-200 dark:bg-yellow-800/60 rounded-sm text-inherit px-0.5"
+              >
+                {part}
+              </mark>
+            );
+          }
+          return part;
+        })}
       </>
     );
   };
@@ -820,6 +855,7 @@ function ChatWindow({
                                       {highlightText(
                                         message.content,
                                         searchQuery,
+                                        message.mentions,
                                       )}
                                       {message.isEdited && (
                                         <span className="ml-1 text-[10px] opacity-60">
