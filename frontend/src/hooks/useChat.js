@@ -60,6 +60,10 @@ export const useChat = () => {
   useEffect(() => {
     if (selectedUser) {
       localStorage.setItem("selectedUserId", selectedUser._id);
+      // Clear the previous conversation's messages immediately so the
+      // merge-on-fetch logic below never mixes one conversation's history
+      // into another's.
+      setMessages([]);
       fetchMessages(selectedUser._id);
       // Clear reply/edit state when switching conversations
       setReplyTo(null);
