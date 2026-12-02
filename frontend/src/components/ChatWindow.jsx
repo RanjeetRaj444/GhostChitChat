@@ -19,6 +19,7 @@ import ReplyPreview from "./ReplyPreview";
 import ReactionDetails from "./ReactionDetails";
 import LinkPreviewCard from "./LinkPreviewCard";
 import { useCall } from "../contexts/CallContext";
+import { renderRichText } from "../utils/richText";
 import toast from "react-hot-toast";
 
 const extractFirstUrl = (text) => {
@@ -229,59 +230,8 @@ function ChatWindow({
     return Object.values(grouped);
   };
 
-  const highlightText = (text, query, mentions = []) => {
-    if (typeof text !== "string") return text;
-
-    const mentionUsernames = mentions
-      .map((m) => m.username)
-      .filter(Boolean);
-
-    const patterns = [];
-    if (mentionUsernames.length > 0) {
-      patterns.push(
-        `@(?:${mentionUsernames.map((u) => u.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})\\b`,
-      );
-    }
-    if (query) {
-      patterns.push(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-    }
-
-    if (patterns.length === 0) return text;
-
-    const parts = text.split(new RegExp(`(${patterns.join("|")})`, "gi"));
-    const mentionSet = new Set(mentionUsernames.map((u) => u.toLowerCase()));
-
-    return (
-      <>
-        {parts.map((part, i) => {
-          if (
-            part.startsWith("@") &&
-            mentionSet.has(part.slice(1).toLowerCase())
-          ) {
-            return (
-              <span
-                key={i}
-                className="font-bold text-primary-600 dark:text-primary-400 bg-primary-50 dark:bg-primary-900/30 rounded px-1"
-              >
-                {part}
-              </span>
-            );
-          }
-          if (query && part.toLowerCase() === query.toLowerCase()) {
-            return (
-              <mark
-                key={i}
-                className="bg-yellow-200 dark:bg-yellow-800/60 rounded-sm text-inherit px-0.5"
-              >
-                {part}
-              </mark>
-            );
-          }
-          return part;
-        })}
-      </>
-    );
-  };
+  const highlightText = (text, query, mentions = []) =>
+    renderRichText(text, { mentions, searchQuery: query });
 
   const handleCopy = () => {
     toast.success("Copied to clipboard");

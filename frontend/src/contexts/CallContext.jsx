@@ -16,29 +16,67 @@ export function useCall() {
   return useContext(CallContext);
 }
 
+// STUN alone fails to establish media (not just signaling) across many
+// real-world NATs/firewalls — classic symptom: the call connects but audio
+// only flows in one direction, or not at all. The free OpenRelay TURN
+// service is used as a fallback relay so media still gets through in those
+// cases. For a production app at scale, swap this for a dedicated/paid TURN
+// provider (Metered, Twilio, Xirsys, or self-hosted coturn).
 const ICE_SERVERS = {
-  iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
+  iceServers: [
+    { urls: "stun:stun.l.google.com:19302" },
+    {
+      urls: "turn:openrelay.metered.ca:80",
+      username: "openrelayproject",
+      credential: "openrelayproject",
+    },
+    {
+      urls: "turn:openrelay.metered.ca:443",
+      username: "openrelayproject",
+      credential: "openrelayproject",
+    },
+    {
+      urls: "turn:openrelay.metered.ca:443?transport=tcp",
+      username: "openrelayproject",
+      credential: "openrelayproject",
+    },
+  ],
 };
+
+const NO_CAMERA_ERRORS = new Set([
+  "NotFoundError",
+  "OverconstrainedError",
+  "NotReadableError",
+]);
 
 export function CallProvider({ children }) {
   const { socket } = useSocket();
   const { currentUser } = useAuth();
 
-  // 'idle' | 'outgoing' | 'incoming' | 'active'
+  // 'idle' | 'incoming' | 'lobby' | 'outgoing' | 'active'
+  // 'lobby' = local camera/mic preview + toggles, shown before a call is
+  // actually placed (caller) or actually joined (callee), like Meet/Zoom.
   const [callState, setCallState] = useState("idle");
-  const [callType, setCallType] = useState("video"); // 'video' | 'audio'
+  const [callType, setCallType] = useState("video"); // requested type
   const [remoteUser, setRemoteUser] = useState(null);
   const [localStream, setLocalStream] = useState(null);
   const [remoteStream, setRemoteStream] = useState(null);
   const [isMuted, setIsMuted] = useState(false);
   const [isCameraOff, setIsCameraOff] = useState(false);
+  const [hasCamera, setHasCamera] = useState(true); // false once we know this device has no usable camera
+  const [mediaError, setMediaError] = useState(null);
+  const [lobbyRole, setLobbyRole] = useState(null); // 'caller' | 'callee'
 
   const callIdRef = useRef(null);
   const peerIdRef = useRef(null);
-  const isCallerRef = useRef(false);
+  const lobbyRoleRef = useRef(null); // 'caller' | 'callee'
   const pcRef = useRef(null);
   const localStreamRef = useRef(null);
   const pendingCandidatesRef = useRef([]);
+  const facingModeRef = useRef("user");
+  const originalTitleRef = useRef(
+    typeof document !== "undefined" ? document.title : "",
+  );
 
   const cleanup = useCallback(() => {
     pcRef.current?.close();
@@ -48,13 +86,16 @@ export function CallProvider({ children }) {
     pendingCandidatesRef.current = [];
     callIdRef.current = null;
     peerIdRef.current = null;
-    isCallerRef.current = false;
+    lobbyRoleRef.current = null;
+    setLobbyRole(null);
     setLocalStream(null);
     setRemoteStream(null);
     setRemoteUser(null);
     setCallState("idle");
     setIsMuted(false);
     setIsCameraOff(false);
+    setHasCamera(true);
+    setMediaError(null);
   }, []);
 
   const createPeerConnection = useCallback(() => {
@@ -74,10 +115,6 @@ export function CallProvider({ children }) {
       setRemoteStream(event.streams[0]);
     };
 
-    // Note: RTCPeerConnection.connectionState isn't reliably supported
-    // across all browsers, so the UI doesn't gate on it — callState flips
-    // to "active" as soon as both sides have exchanged SDP (see acceptCall
-    // and the call_answer handler below). This just logs for diagnostics.
     pc.onconnectionstatechange = () => {
       console.log("Call connection state:", pc.connectionState);
     };
@@ -88,72 +125,137 @@ export function CallProvider({ children }) {
     return pc;
   }, [socket]);
 
+  // Requests local media for the given call type. If video is requested but
+  // this device has no usable camera, falls back to audio-only instead of
+  // failing the whole call (matches Meet/Zoom's "join without camera").
   const getLocalMedia = useCallback(async (type) => {
-    const constraints =
-      type === "video"
-        ? { video: true, audio: true }
-        : { video: false, audio: true };
-    const stream = await navigator.mediaDevices.getUserMedia(constraints);
-    localStreamRef.current = stream;
-    setLocalStream(stream);
-    return stream;
+    try {
+      const constraints =
+        type === "video"
+          ? { video: { facingMode: facingModeRef.current }, audio: true }
+          : { video: false, audio: true };
+      const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      localStreamRef.current = stream;
+      setLocalStream(stream);
+      setHasCamera(true);
+      setMediaError(null);
+      return stream;
+    } catch (error) {
+      if (type === "video" && NO_CAMERA_ERRORS.has(error.name)) {
+        try {
+          const audioOnly = await navigator.mediaDevices.getUserMedia({
+            video: false,
+            audio: true,
+          });
+          localStreamRef.current = audioOnly;
+          setLocalStream(audioOnly);
+          setHasCamera(false);
+          setMediaError(null);
+          toast("No camera detected — joining with audio only");
+          return audioOnly;
+        } catch (audioError) {
+          setMediaError(
+            "No camera or microphone available on this device.",
+          );
+          throw audioError;
+        }
+      }
+      setMediaError(
+        error.name === "NotAllowedError"
+          ? "Camera/microphone access was denied. Allow access in your browser to continue."
+          : "Could not access your camera or microphone.",
+      );
+      throw error;
+    }
   }, []);
 
+  // Caller: open the lobby (preview + toggles) before actually ringing.
   const startCall = useCallback(
-    (targetUser, type) => {
-      if (!socket || callState !== "idle" || callIdRef.current) return;
+    async (targetUser, type) => {
+      if (callState !== "idle" || callIdRef.current) return;
 
-      const callId = `${currentUser._id}-${Date.now()}`;
-      callIdRef.current = callId;
+      callIdRef.current = `${currentUser._id}-${Date.now()}`;
       peerIdRef.current = targetUser._id;
-      isCallerRef.current = true;
+      lobbyRoleRef.current = "caller";
+      setLobbyRole("caller");
       setCallType(type);
       setRemoteUser(targetUser);
-      setCallState("outgoing");
+      setCallState("lobby");
 
+      try {
+        await getLocalMedia(type);
+      } catch (error) {
+        console.error("Failed to access media for call:", error);
+        toast.error("Could not access camera/microphone");
+        cleanup();
+      }
+    },
+    [callState, currentUser, getLocalMedia, cleanup],
+  );
+
+  // Callee: move from "incoming" ringing into the lobby (own preview before
+  // actually joining).
+  const openLobbyForIncomingCall = useCallback(async () => {
+    if (callState !== "incoming") return;
+    lobbyRoleRef.current = "callee";
+    setLobbyRole("callee");
+    setCallState("lobby");
+
+    try {
+      await getLocalMedia(callType);
+    } catch (error) {
+      console.error("Failed to access media for call:", error);
+      toast.error("Could not access camera/microphone");
+      if (peerIdRef.current) {
+        socket.emit("call_reject", {
+          targetUserId: peerIdRef.current,
+          callId: callIdRef.current,
+        });
+      }
+      cleanup();
+    }
+  }, [callState, callType, getLocalMedia, socket, cleanup]);
+
+  // Confirm button in the lobby — actually places the call (caller) or
+  // actually joins it (callee).
+  const confirmLobby = useCallback(() => {
+    if (callState !== "lobby" || !localStreamRef.current) return;
+
+    if (lobbyRoleRef.current === "caller") {
       socket.emit("call_invite", {
-        targetUserId: targetUser._id,
-        callType: type,
-        callId,
+        targetUserId: peerIdRef.current,
+        callType: hasCamera ? callType : "audio",
+        callId: callIdRef.current,
         callerProfile: {
           username: currentUser.username,
           avatar: currentUser.avatar,
         },
       });
-    },
-    [socket, callState, currentUser],
-  );
-
-  const acceptCall = useCallback(async () => {
-    if (pcRef.current) return; // already accepting/accepted, or call already ended
-
-    const targetUserId = peerIdRef.current;
-    const callId = callIdRef.current;
-
-    try {
+      setCallState("outgoing");
+    } else {
       const pc = createPeerConnection();
       pcRef.current = pc;
-      const stream = await getLocalMedia(callType);
-
-      // The call may have been ended while getUserMedia was pending.
-      if (pcRef.current !== pc) {
-        stream.getTracks().forEach((t) => t.stop());
-        return;
-      }
-
-      stream.getTracks().forEach((track) => pc.addTrack(track, stream));
-
-      socket.emit("call_answer", { targetUserId, callId });
+      localStreamRef.current
+        .getTracks()
+        .forEach((track) => pc.addTrack(track, localStreamRef.current));
+      socket.emit("call_answer", {
+        targetUserId: peerIdRef.current,
+        callId: callIdRef.current,
+      });
       setCallState("active");
-    } catch (error) {
-      console.error("Failed to accept call:", error);
-      toast.error("Could not access camera/microphone");
-      if (targetUserId) {
-        socket.emit("call_reject", { targetUserId, callId });
-      }
-      cleanup();
     }
-  }, [callType, createPeerConnection, getLocalMedia, socket, cleanup]);
+  }, [callState, hasCamera, callType, socket, currentUser, createPeerConnection]);
+
+  // Cancel out of the lobby without ever ringing/joining.
+  const cancelLobby = useCallback(() => {
+    if (lobbyRoleRef.current === "callee" && peerIdRef.current) {
+      socket.emit("call_reject", {
+        targetUserId: peerIdRef.current,
+        callId: callIdRef.current,
+      });
+    }
+    cleanup();
+  }, [socket, cleanup]);
 
   const rejectCall = useCallback(() => {
     if (peerIdRef.current) {
@@ -193,13 +295,44 @@ export function CallProvider({ children }) {
     }
   }, []);
 
+  // Switches between front/back (or any other available) camera by
+  // requesting a new video track and swapping it into the existing peer
+  // connection via replaceTrack — no renegotiation needed.
+  const flipCamera = useCallback(async () => {
+    if (!localStreamRef.current || !hasCamera) return;
+    facingModeRef.current = facingModeRef.current === "user" ? "environment" : "user";
+
+    try {
+      const newStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: facingModeRef.current },
+        audio: false,
+      });
+      const newTrack = newStream.getVideoTracks()[0];
+      if (!newTrack) return;
+
+      const oldTrack = localStreamRef.current.getVideoTracks()[0];
+      if (oldTrack) {
+        localStreamRef.current.removeTrack(oldTrack);
+        oldTrack.stop();
+      }
+      localStreamRef.current.addTrack(newTrack);
+      setLocalStream(localStreamRef.current);
+
+      const sender = pcRef.current
+        ?.getSenders()
+        .find((s) => s.track?.kind === "video");
+      if (sender) await sender.replaceTrack(newTrack);
+    } catch (error) {
+      console.error("Failed to flip camera:", error);
+      toast.error("Could not switch camera");
+    }
+  }, [hasCamera]);
+
   useEffect(() => {
     if (!socket) return;
 
     const handleInvite = (data) => {
       if (callState !== "idle") {
-        // Already in a call; let the server-side busy check handle it,
-        // but also guard client-side.
         socket.emit("call_reject", {
           targetUserId: data.callerId,
           callId: data.callId,
@@ -208,7 +341,6 @@ export function CallProvider({ children }) {
       }
       callIdRef.current = data.callId;
       peerIdRef.current = data.callerId;
-      isCallerRef.current = false;
       setCallType(data.callType);
       setRemoteUser({ _id: data.callerId, ...data.callerProfile });
       setCallState("incoming");
@@ -216,11 +348,10 @@ export function CallProvider({ children }) {
 
     const handleAnswer = async () => {
       if (pcRef.current) return; // already handled (duplicate event)
-      // Callee accepted (UI-level) — caller now creates the offer.
       try {
         const pc = createPeerConnection();
         pcRef.current = pc;
-        const stream = await getLocalMedia(callType);
+        const stream = localStreamRef.current || (await getLocalMedia(callType));
         stream.getTracks().forEach((track) => pc.addTrack(track, stream));
 
         const offer = await pc.createOffer();
@@ -323,6 +454,57 @@ export function CallProvider({ children }) {
     };
   }, [socket, callState, callType, createPeerConnection, getLocalMedia, cleanup, endCall]);
 
+  // Flash the tab title and fire a browser notification while a call is
+  // ringing and the tab isn't the one the user is looking at.
+  useEffect(() => {
+    if (callState !== "incoming") {
+      document.title = originalTitleRef.current;
+      return;
+    }
+
+    if (
+      typeof Notification !== "undefined" &&
+      Notification.permission === "default"
+    ) {
+      Notification.requestPermission();
+    }
+
+    let notification;
+    if (
+      (document.hidden || !document.hasFocus()) &&
+      typeof Notification !== "undefined" &&
+      Notification.permission === "granted"
+    ) {
+      notification = new Notification(
+        `Incoming ${callType === "video" ? "video" : "voice"} call`,
+        {
+          body: remoteUser?.username || "Someone is calling you",
+          icon: remoteUser?.avatar || "/default-avatar.svg",
+          tag: "ghostchitchat-incoming-call",
+        },
+      );
+      notification.onclick = () => {
+        window.focus();
+        notification.close();
+      };
+    }
+
+    let flashOn = false;
+    const intervalId = setInterval(() => {
+      if (!document.hidden && document.hasFocus()) return;
+      flashOn = !flashOn;
+      document.title = flashOn
+        ? `📞 Incoming call — ${remoteUser?.username || ""}`
+        : originalTitleRef.current;
+    }, 1000);
+
+    return () => {
+      clearInterval(intervalId);
+      document.title = originalTitleRef.current;
+      notification?.close();
+    };
+  }, [callState, callType, remoteUser]);
+
   const value = {
     callState,
     callType,
@@ -331,12 +513,18 @@ export function CallProvider({ children }) {
     remoteStream,
     isMuted,
     isCameraOff,
+    hasCamera,
+    mediaError,
+    lobbyRole,
     startCall,
-    acceptCall,
+    openLobbyForIncomingCall,
+    confirmLobby,
+    cancelLobby,
     rejectCall,
     endCall,
     toggleMute,
     toggleCamera,
+    flipCamera,
   };
 
   return <CallContext.Provider value={value}>{children}</CallContext.Provider>;

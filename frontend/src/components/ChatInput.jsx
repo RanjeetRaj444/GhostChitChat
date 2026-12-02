@@ -9,10 +9,28 @@ import {
   FaPaperclip,
   FaTimes,
   FaBan,
+  FaBold,
+  FaItalic,
+  FaUnderline,
+  FaStrikethrough,
+  FaListUl,
+  FaListOl,
+  FaQuoteRight,
+  FaLink,
+  FaCode,
 } from "react-icons/fa";
 import { motion, AnimatePresence } from "framer-motion";
 import EmojiPicker from "emoji-picker-react";
 import ReplyPreview from "./ReplyPreview";
+import {
+  MARKS,
+  wrapSelection,
+  toggleLinePrefix,
+  bulletPrefixFor,
+  numberedPrefixFor,
+  quotePrefixFor,
+  insertLink,
+} from "../utils/richText";
 
 function ChatInput({
   onSendMessage,
@@ -88,6 +106,14 @@ function ChatInput({
       }
     };
   }, [message, isTyping, onTyping]);
+
+  // Auto-grow the composer textarea with its content (up to max-h-32 via CSS).
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [message]);
 
   // Handle click away for attachment menu
   useEffect(() => {
@@ -222,6 +248,50 @@ function ChatInput({
 
   const handleMessageCaretMove = (e) => {
     setMentionQuery(detectMentionQuery(e.target.value, e.target.selectionStart));
+  };
+
+  // Applies a text-mutating formatting action (bold/list/link/...) computed
+  // against the current selection, then restores focus and re-selects the
+  // same range so the next keystroke continues naturally.
+  const applyFormatting = (compute) => {
+    const el = inputRef.current;
+    if (!el) return;
+    const start = el.selectionStart ?? message.length;
+    const end = el.selectionEnd ?? message.length;
+    const result = compute(message, start, end);
+    setMessage(result.text);
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(result.selectionStart, result.selectionEnd);
+    });
+  };
+
+  const applyMark = (mark) =>
+    applyFormatting((value, start, end) => wrapSelection(value, start, end, mark));
+
+  const applyBulletList = () =>
+    applyFormatting((value, start, end) =>
+      toggleLinePrefix(value, start, end, bulletPrefixFor),
+    );
+
+  const applyNumberedList = () =>
+    applyFormatting((value, start, end) =>
+      toggleLinePrefix(value, start, end, numberedPrefixFor),
+    );
+
+  const applyQuote = () =>
+    applyFormatting((value, start, end) =>
+      toggleLinePrefix(value, start, end, quotePrefixFor),
+    );
+
+  const applyLink = () =>
+    applyFormatting((value, start, end) => insertLink(value, start, end));
+
+  const handleComposerKeyDown = (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      handleSubmit(e);
+    }
   };
 
   const handleSelectMention = (user) => {
@@ -479,7 +549,44 @@ function ChatInput({
         )}
       </AnimatePresence>
 
-      <form onSubmit={handleSubmit} className="flex items-center space-x-2 p-4">
+      {/* Formatting toolbar */}
+      {!isBlocked && !hasBlockedMe && (
+        <div className="flex items-center gap-0.5 px-4 pt-2 overflow-x-auto">
+          {[
+            { icon: FaBold, label: "Bold", onClick: () => applyMark(MARKS.bold) },
+            { icon: FaItalic, label: "Italic", onClick: () => applyMark(MARKS.italic) },
+            {
+              icon: FaUnderline,
+              label: "Underline",
+              onClick: () => applyMark(MARKS.underline),
+            },
+            {
+              icon: FaStrikethrough,
+              label: "Strikethrough",
+              onClick: () => applyMark(MARKS.strike),
+            },
+            { icon: FaCode, label: "Code", onClick: () => applyMark(MARKS.code) },
+            { icon: FaListUl, label: "Bullet list", onClick: applyBulletList },
+            { icon: FaListOl, label: "Numbered list", onClick: applyNumberedList },
+            { icon: FaQuoteRight, label: "Quote", onClick: applyQuote },
+            { icon: FaLink, label: "Link", onClick: applyLink },
+          ].map(({ icon: Icon, label, onClick }) => (
+            <button
+              key={label}
+              type="button"
+              title={label}
+              aria-label={label}
+              onClick={onClick}
+              disabled={isUploading}
+              className="p-2 rounded-lg text-neutral-500 hover:text-primary-600 hover:bg-primary-50 dark:hover:bg-primary-900/20 dark:hover:text-primary-400 transition-colors disabled:opacity-40"
+            >
+              <Icon className="w-3.5 h-3.5" />
+            </button>
+          ))}
+        </div>
+      )}
+
+      <form onSubmit={handleSubmit} className="flex items-end space-x-2 p-4">
         {isBlocked || hasBlockedMe ? (
           <div className="flex-1 bg-neutral-100 dark:bg-neutral-700/50 p-3 rounded-2xl border-2 border-dashed border-neutral-300 dark:border-neutral-600 flex items-center justify-center space-x-2">
             <FaBan className="w-3.5 h-3.5 text-neutral-400" />
@@ -649,13 +756,14 @@ function ChatInput({
                   )}
                 </div>
               )}
-              <input
-                type="text"
+              <textarea
                 ref={inputRef}
+                rows={1}
                 value={message}
                 onChange={handleMessageChange}
                 onKeyUp={handleMessageCaretMove}
                 onClick={handleMessageCaretMove}
+                onKeyDown={handleComposerKeyDown}
                 placeholder={
                   editingMessage
                     ? "Edit your message..."
@@ -666,7 +774,7 @@ function ChatInput({
                       ? "Add a caption..."
                       : "Type a message..."
                 }
-                className="input py-2 w-full"
+                className="input py-2 w-full resize-none max-h-32 leading-normal"
                 autoComplete="off"
                 disabled={isUploading}
               />
