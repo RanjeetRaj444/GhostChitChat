@@ -161,7 +161,11 @@ export function AuthProvider({ children }) {
   // Change password
   const changePassword = async (currentPassword, newPassword) => {
     try {
-      await api.put("/auth/change-password", { currentPassword, newPassword });
+      const res = await api.put("/auth/change-password", {
+        currentPassword,
+        newPassword,
+      });
+      setCurrentUser(res.data);
       return { success: true };
     } catch (error) {
       console.error("Change password error:", error);

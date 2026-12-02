@@ -197,7 +197,7 @@ router.put("/change-password", auth, async (req, res) => {
     user.password = newPassword;
     await user.save();
 
-    res.json({ message: "Password updated successfully" });
+    res.json(user);
   } catch (error) {
     console.error("Change password error:", error);
     res.status(500).json({ message: "Server error" });

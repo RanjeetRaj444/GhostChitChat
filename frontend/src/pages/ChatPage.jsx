@@ -746,7 +746,7 @@ function ChatPage() {
           <AnimatePresence>
             {showContactInfoModal && selectedUser && (
               <ContactInfoPanel
-                key="contact-info-panel"
+                key={`contact-info-panel-${selectedUser._id}`}
                 user={selectedUser}
                 currentUser={currentUser}
                 onClose={() => setShowContactInfoModal(false)}

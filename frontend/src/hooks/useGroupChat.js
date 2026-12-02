@@ -79,6 +79,7 @@ export const useGroupChat = () => {
   useEffect(() => {
     if (selectedGroup) {
       localStorage.setItem("selectedGroupId", selectedGroup._id);
+      setGroupMessages([]);
       fetchGroupMessages(selectedGroup._id);
       setReplyTo(null);
       setEditingMessage(null);
@@ -94,6 +95,11 @@ export const useGroupChat = () => {
     setLoading(true);
     try {
       const res = await api.get(`/group-messages/${groupId}`);
+      // The user may have switched to a different group while this request
+      // was in flight — ignore a now-stale response instead of overwriting
+      // whatever group they're actually looking at now.
+      if (selectedGroupRef.current?._id !== groupId) return;
+
       setGroupMessages(
         res.data.map((msg) => ({
           ...msg,
@@ -113,7 +119,9 @@ export const useGroupChat = () => {
     } catch (err) {
       console.error("Failed to fetch group messages:", err);
     } finally {
-      setLoading(false);
+      if (selectedGroupRef.current?._id === groupId) {
+        setLoading(false);
+      }
     }
   };
 
@@ -292,11 +300,31 @@ export const useGroupChat = () => {
       );
     };
 
+    // Member/admin/name/avatar changes made by anyone in the group — keep
+    // every connected member's view in sync without a manual refresh.
+    const handleGroupUpdated = (updatedGroup) => {
+      setGroups((prev) =>
+        prev.map((g) => (g._id === updatedGroup._id ? { ...g, ...updatedGroup } : g)),
+      );
+      if (selectedGroupRef.current?._id === updatedGroup._id) {
+        setSelectedGroup((prev) => ({ ...prev, ...updatedGroup }));
+      }
+    };
+
     socket.on("group_message", handleGroupMessage);
     socket.on("group_messages_read", handleReadUpdate);
     socket.on("group_message_reaction_update", handleReactionUpdate);
     socket.on("group_message_deleted_update", handleDeleteUpdate);
     socket.on("group_message_edited_update", handleEditUpdate);
+    socket.on("group_updated", handleGroupUpdated);
+
+    const handleGroupDeleted = ({ groupId }) => {
+      setGroups((prev) => prev.filter((g) => g._id !== groupId));
+      if (selectedGroupRef.current?._id === groupId) {
+        setSelectedGroup(null);
+      }
+    };
+    socket.on("group_deleted", handleGroupDeleted);
 
     return () => {
       socket.off("group_message", handleGroupMessage);
@@ -304,6 +332,8 @@ export const useGroupChat = () => {
       socket.off("group_message_reaction_update", handleReactionUpdate);
       socket.off("group_message_deleted_update", handleDeleteUpdate);
       socket.off("group_message_edited_update", handleEditUpdate);
+      socket.off("group_updated", handleGroupUpdated);
+      socket.off("group_deleted", handleGroupDeleted);
     };
   }, [socket, currentUser?._id, markGroupRead]);
 

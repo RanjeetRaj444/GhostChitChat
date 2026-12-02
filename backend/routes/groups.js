@@ -7,6 +7,12 @@ import { avatarUpload } from "../middleware/upload.js";
 
 const router = express.Router();
 
+// Pushes the updated group to every member currently connected to its
+// socket room, so admin/member changes don't require a manual refresh.
+const broadcastGroupUpdate = (req, group) => {
+  req.app.get("io")?.to(`group:${group._id}`).emit("group_updated", group);
+};
+
 // ... existing routes ...
 
 // Delete group (creator only)
@@ -46,6 +52,9 @@ router.delete("/:groupId", auth, async (req, res) => {
     // 5. Delete the group
     await Group.findByIdAndDelete(req.params.groupId);
 
+    req.app.get("io")?.to(`group:${req.params.groupId}`).emit("group_deleted", {
+      groupId: req.params.groupId,
+    });
     res.json({ message: "Group deleted successfully" });
   } catch (error) {
     console.error("Delete group error:", error);
@@ -151,6 +160,7 @@ router.put("/:groupId", auth, async (req, res) => {
     await group.populate("members", "username avatar isOnline");
     await group.populate("admins", "username avatar");
 
+    broadcastGroupUpdate(req, group);
     res.json(group);
   } catch (error) {
     console.error("Update group error:", error);
@@ -190,6 +200,7 @@ router.post(
       await group.populate("members", "username avatar isOnline");
       await group.populate("admins", "username avatar");
 
+      broadcastGroupUpdate(req, group);
       res.json(group);
     } catch (error) {
       console.error("Upload group avatar error:", error);
@@ -225,6 +236,7 @@ router.post("/:groupId/members", auth, async (req, res) => {
     await group.save();
     await group.populate("members", "username avatar isOnline");
 
+    broadcastGroupUpdate(req, group);
     res.json(group);
   } catch (error) {
     console.error("Add members error:", error);
@@ -266,6 +278,7 @@ router.delete("/:groupId/members/:userId", auth, async (req, res) => {
     await group.save();
     await group.populate("members", "username avatar isOnline");
 
+    broadcastGroupUpdate(req, group);
     res.json(group);
   } catch (error) {
     console.error("Remove member error:", error);
@@ -297,7 +310,10 @@ router.delete("/:groupId/leave", auth, async (req, res) => {
     );
 
     await group.save();
+    await group.populate("members", "username avatar isOnline");
+    await group.populate("admins", "username avatar");
 
+    broadcastGroupUpdate(req, group);
     res.json({ message: "Left group successfully" });
   } catch (error) {
     console.error("Leave group error:", error);
@@ -334,6 +350,7 @@ router.post("/:groupId/promote/:userId", auth, async (req, res) => {
     await group.populate("members", "username avatar isOnline");
     await group.populate("admins", "username avatar");
 
+    broadcastGroupUpdate(req, group);
     res.json(group);
   } catch (error) {
     console.error("Promote admin error:", error);
@@ -368,6 +385,7 @@ router.post("/:groupId/demote/:userId", auth, async (req, res) => {
     await group.populate("members", "username avatar isOnline");
     await group.populate("admins", "username avatar");
 
+    broadcastGroupUpdate(req, group);
     res.json(group);
   } catch (error) {
     console.error("Demote admin error:", error);

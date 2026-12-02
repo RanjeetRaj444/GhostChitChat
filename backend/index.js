@@ -56,6 +56,10 @@ const io = new Server(server, {
   },
 });
 
+// Lets route handlers (e.g. group management) push live updates to
+// connected clients without importing the socket module directly.
+app.set("io", io);
+
 app.use(
   cors({
     origin: ALLOWED_ORIGINS,
